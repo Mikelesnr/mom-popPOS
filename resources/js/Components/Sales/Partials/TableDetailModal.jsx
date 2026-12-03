@@ -1,14 +1,23 @@
 import React, { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/Utils/db";
+import { usePage } from "@inertiajs/react";
 import CustomDropdown from "@/Components/Shared/CustomDropdown";
+import MoveTableItems from "./MoveTableItems";
 
 export default function TableDetailModal({ table, onClose }) {
-    const [view, setView] = useState("actions"); // "actions", "transfer", "confirm"
+    const [view, setView] = useState("actions"); // "actions", "transfer", "move", "confirm"
     const [selectedUserId, setSelectedUserId] = useState(null);
     const [actionType, setActionType] = useState(null); // 'void' or 'deferred'
 
     const users = useLiveQuery(() => db.users.toArray());
+
+    // Only managers and shop managers may move items between tables, and only
+    // while the table is still open (a deferred table has already been uploaded).
+    const user = usePage().props.auth?.user;
+    const role = user?.role?.value ?? user?.role;
+    const canMoveItems =
+        ["manager", "shop_manager"].includes(role) && table.status === "open";
 
     const handleTransfer = async () => {
         if (!selectedUserId) return;
@@ -31,7 +40,11 @@ export default function TableDetailModal({ table, onClose }) {
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-            <div className="bg-white p-6 rounded-2xl w-full max-w-sm shadow-xl">
+            <div
+                className={`bg-white p-6 rounded-2xl w-full shadow-xl ${
+                    view === "move" ? "max-w-md" : "max-w-sm"
+                }`}
+            >
                 <h2 className="font-bold text-lg mb-4 text-center">
                     Table Management
                 </h2>
@@ -55,6 +68,14 @@ export default function TableDetailModal({ table, onClose }) {
                         >
                             Transfer Table
                         </button>
+                        {canMoveItems && (
+                            <button
+                                onClick={() => setView("move")}
+                                className="w-full bg-teal-700 text-white p-3 rounded-lg font-bold"
+                            >
+                                Move Items
+                            </button>
+                        )}
                         <button
                             onClick={() => {
                                 setActionType("void");
@@ -106,6 +127,15 @@ export default function TableDetailModal({ table, onClose }) {
                             Back
                         </button>
                     </div>
+                )}
+
+                {view === "move" && canMoveItems && (
+                    <MoveTableItems
+                        table={table}
+                        movedBy={user?.id ?? null}
+                        onBack={() => setView("actions")}
+                        onDone={onClose}
+                    />
                 )}
 
                 {view === "confirm" && (

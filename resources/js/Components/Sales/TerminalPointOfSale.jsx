@@ -17,6 +17,7 @@ import {
 import toast from "react-hot-toast";
 import { BillTemplate } from "./BillTemplate";
 import { useDeviceSync } from "@/Components/Devices/DeviceSyncProvider";
+import { withSyncLock } from "@/Utils/syncLock";
 import { useReactToPrint } from "react-to-print";
 
 export default function TerminalPointOfSale() {
@@ -131,10 +132,13 @@ export default function TerminalPointOfSale() {
         toast.dismiss(); // Clean slate for the new sync attempt[cite: 1]
 
         try {
-            await syncOrdersToServer();
-            await syncTablesToServer();
-            await refreshCatalogFromServer();
-            await syncInventoryLocal();
+            // One sync at a time: the background sync uses the same lock.
+            await withSyncLock(async () => {
+                await syncOrdersToServer();
+                await syncTablesToServer();
+                await refreshCatalogFromServer();
+                await syncInventoryLocal();
+            });
 
             toast.success("Sync complete!");
         } catch (err) {
