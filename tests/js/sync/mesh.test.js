@@ -10,6 +10,7 @@ import { createHLC, compareHLC, parseHLC } from "../../../resources/js/Sync/hlc"
 import { createReplicator } from "../../../resources/js/Sync/replicator";
 import { encodeFrames, createReassembler } from "../../../resources/js/Sync/framing";
 import { pickWinner, versionOf } from "../../../resources/js/Sync/merge";
+import { moveTableItems } from "../../../resources/js/Utils/db";
 
 const SHOP = "shop-1";
 const SHIFT = "shift-1";
@@ -460,4 +461,57 @@ describe("safety", () => {
         expect((await A.db.orders.get(o.id))._hlc).toBeUndefined();
         expect(await B.db.orders.get(o.id)).toBeUndefined();
     });
+
+// ----------------------------------------------------------------------
+describe("moving items between tables is shared with the other devices", () => {
+    it("a manager's move on one device shows up on the other, and the totals agree", async () => {
+        const A = makeDevice("A");
+        const B = makeDevice("B");
+        connect(A, B);
+        const t1 = table({ name: "Patio 1" });
+        const t2 = table({ name: "Patio 2" });
+        await A.db.open_tables.put(t1);
+        await A.db.open_tables.put(t2);
+        const beer = item(t1.id, { name: "Castle", quantity: 4, unit_price: 2.5, subtotal: 10 });
+        await A.db.order_items.put(beer);
+        await A.db.open_tables.update(t1.id, { total_amount: 10 });
+        await sleep(150);
+
+        advance();
+        await moveTableItems(t1.id, t2.id, [{ itemId: beer.id, quantity: 1 }], { movedBy: "mgr", database: A.db });
+        await sleep(250);
+
+        for (const dev of [A, B]) {
+            const onT1 = await dev.db.order_items.where("orderable_id").equals(t1.id).toArray();
+            const onT2 = await dev.db.order_items.where("orderable_id").equals(t2.id).toArray();
+            expect(onT1.map((i) => i.quantity)).toEqual([3]);
+            expect(onT2.map((i) => i.quantity)).toEqual([1]);
+            expect((await dev.db.open_tables.get(t1.id)).total_amount).toBe(7.5);
+            expect((await dev.db.open_tables.get(t2.id)).total_amount).toBe(2.5);
+        }
+    });
+
+    it("moving a whole line across devices does not duplicate it", async () => {
+        const A = makeDevice("A");
+        const B = makeDevice("B");
+        connect(A, B);
+        const t1 = table();
+        const t2 = table();
+        await A.db.open_tables.put(t1);
+        await A.db.open_tables.put(t2);
+        const wings = item(t1.id, { name: "Wings", quantity: 1, subtotal: 6, unit_price: 6 });
+        await A.db.order_items.put(wings);
+        await sleep(150);
+
+        advance();
+        await moveTableItems(t1.id, t2.id, [{ itemId: wings.id, quantity: 1 }], { database: A.db });
+        await sleep(250);
+
+        const everywhere = await B.db.order_items.toArray();
+        expect(everywhere.length).toBe(1);
+        expect(everywhere[0].orderable_id).toBe(t2.id);
+        expect((await B.db.open_tables.get(t2.id)).total_amount).toBe(6);
+        expect((await B.db.open_tables.get(t1.id)).total_amount).toBe(0);
+    });
+});
 });

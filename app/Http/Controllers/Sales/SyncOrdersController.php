@@ -146,8 +146,12 @@ class SyncOrdersController extends Controller
                 }
             }
 
-            // Only deduct if valid
-            if ($shouldDeduct && $orderItem->product_id) {
+            // Deduct stock only the first time this item reaches the server. The
+            // same item can arrive again (a retry after a dropped response, a
+            // deferred table uploaded again when it is closed, or the background
+            // sync on another device holding a copy), and that must not take
+            // the stock down a second time.
+            if ($shouldDeduct && $orderItem->product_id && $orderItem->wasRecentlyCreated) {
                 $this->routeDeduction($orderItem, $typeValue);
             }
 

@@ -15,6 +15,7 @@ import { getEngine } from "@/Sync/engine";
 import { readCsrfHeaders } from "@/Sync/rtc";
 import { RemotePrintHost } from "./RemotePrintHost";
 import DeviceStatusPill from "./DeviceStatusPill";
+import BackgroundSync from "./BackgroundSync";
 
 // Roles allowed to change shop-wide print settings. The server enforces this
 // too (gate: manage-shop-print-settings); this only decides what to show.
@@ -492,6 +493,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
             {children}
             <RemotePrintHost ref={hostRef} />
             <DeviceStatusPill />
+            <BackgroundSync />
         </DeviceSyncContext.Provider>
     );
 }
