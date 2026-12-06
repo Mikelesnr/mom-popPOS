@@ -163,6 +163,8 @@ class AuthenticatedSessionController extends Controller
                 ]);
             }
 
+            $currentShift->staff()->syncWithoutDetaching([$authenticatedUser->id]);
+
             $token = $authenticatedUser->createToken($request->device_name)->plainTextToken;
 
             return response()->json([

@@ -25,6 +25,63 @@ db.version(11).stores({
     payment_methods: "id, name, slug",
 });
 
+/**
+ * Reconcile the flat categories / units tables against an authoritative
+ * server list. Anything local that the server no longer returns is removed,
+ * so deleted categories don't linger in the ProductForm / RecipesManager
+ * selectors. Then upserts everything the server did return.
+ *
+ * @param {Array} serverCategories  — [{ id, name, slug?, is_bar?, is_kitchen?, shop_id? }]
+ * @param {Array} serverUnits       — [{ id, name, type }]  (optional)
+ * @param {string} shopId           — the shop these categories belong to
+ */
+const reconcileCategoriesAndUnits = async (serverCategories, serverUnits, shopId) => {
+    if (Array.isArray(serverCategories)) {
+        const serverIds = new Set(serverCategories.map((c) => c.id));
+        const localCats = await db.categories.toArray();
+        // Only touch categories for THIS shop; other shops' rows must survive.
+        const stale = localCats
+            .filter((c) => c.shop_id === shopId && !serverIds.has(c.id))
+            .map((c) => c.id);
+        if (stale.length > 0) {
+            await db.categories.bulkDelete(stale);
+            console.log(`🗑️ Removed ${stale.length} stale categories from Dexie`);
+        }
+        if (serverCategories.length > 0) {
+            await db.categories.bulkPut(
+                serverCategories.map((c) => ({
+                    id: c.id,
+                    shop_id: shopId,
+                    name: c.name,
+                    slug: c.slug,
+                    is_bar: !!c.is_bar,
+                    is_kitchen: !!c.is_kitchen,
+                })),
+            );
+        }
+    }
+
+    if (Array.isArray(serverUnits)) {
+        const serverUnitIds = new Set(serverUnits.map((u) => u.id));
+        const localUnits = await db.units.toArray();
+        const staleUnits = localUnits
+            .filter((u) => !serverUnitIds.has(u.id))
+            .map((u) => u.id);
+        if (staleUnits.length > 0) {
+            await db.units.bulkDelete(staleUnits);
+            console.log(`🗑️ Removed ${staleUnits.length} stale units from Dexie`);
+        }
+        if (serverUnits.length > 0) {
+            await db.units.bulkPut(
+                serverUnits.map((u) => ({
+                    id: u.id,
+                    name: u.name,
+                    type: u.type || null,
+                })),
+            );
+        }
+    }
+};
 
 
 // ==========================================================================
@@ -77,13 +134,24 @@ export const clearUsersLocal = async () => {
 
 /**
  * Save the menu (categories, products, shot sizes) the till sells from.
+ *
+ * Also reconciles the flat `categories` table against the menu, because the
+ * menu is the authoritative list of which categories currently exist. This
+ * is what stops deleted categories from lingering in ProductForm /
+ * RecipesManager after a POS Sync.
  */
 export const saveCatalogLocal = async (shopId, data) => {
-    return await db.catalogs.put({
+    const result = await db.catalogs.put({
         shop_id: shopId,
         ...data,
         synced_at: data.synced_at || new Date().toISOString(),
     });
+
+    if (Array.isArray(data.menu)) {
+        await reconcileCategoriesAndUnits(data.menu, null, shopId);
+    }
+
+    return result;
 };
 
 /**
@@ -549,35 +617,29 @@ export const syncInventoryLocal = async () => {
         }
 
         const data = await response.json();
+        const shopId = localStorage.getItem("terminal_shop_id");
 
-        // 2. Save categories
-        if (data.categories && data.categories.length > 0) {
-            await db.categories.bulkPut(
-                data.categories.map((c) => ({
-                    is_kitchen: !!c.is_kitchen,
-                    id: c.id,
-                    shop_id: c.shop_id,
-                    name: c.name,
-                })),
-            );
+        // 2 & 3. Reconcile categories and units — authoritative replace.
+        // Deleted categories / units disappear from every local selector
+        // instead of lingering forever.
+        await reconcileCategoriesAndUnits(
+            data.categories,
+            data.units,
+            shopId,
+        );
+        if (data.categories?.length > 0) {
             console.log(
-                `✅ Saved ${data.categories.length} categories locally`,
+                `✅ Reconciled ${data.categories.length} categories locally`,
+            );
+        }
+        if (data.units?.length > 0) {
+            console.log(
+                `✅ Reconciled ${data.units.length} units locally`,
             );
         }
 
-        // 3. Save units
-        if (data.units && data.units.length > 0) {
-            await db.units.bulkPut(
-                data.units.map((u) => ({
-                    id: u.id,
-                    name: u.name,
-                    type: u.type || null,
-                })),
-            );
-            console.log(`✅ Saved ${data.units.length} units locally`);
-        }
-
-        // 3. Save payment methods (NEW)
+        // 4. Save payment methods (unchanged — additive is fine; these are
+        // not selectable from ProductForm / RecipesManager).
         if (data.payment_methods?.length > 0) {
             await db.payment_methods.bulkPut(
                 data.payment_methods.map((p) => ({

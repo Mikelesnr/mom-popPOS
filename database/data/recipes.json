@@ -1,0 +1,116 @@
+[
+    {
+        "key": "cocktail_vodka_coke",
+        "product_name": "Vodka & Coke",
+        "category_slug": "cocktails",
+        "selling_price": 6.0,
+        "cost_price": 0.0,
+        "is_bar": true,
+        "is_kitchen": false,
+        "ingredients": [
+            {
+                "product_name": "Cîroc Vodka 750ml",
+                "quantity": 1.0
+            },
+            {
+                "product_name": "Coca-Cola 330ml Can",
+                "quantity": 1.0
+            }
+        ]
+    },
+    {
+        "key": "cocktail_gin_tonic",
+        "product_name": "Gin & Tonic",
+        "category_slug": "cocktails",
+        "selling_price": 6.5,
+        "cost_price": 0.0,
+        "is_bar": true,
+        "is_kitchen": false,
+        "ingredients": [
+            {
+                "product_name": "Tanqueray No. TEN 700ml",
+                "quantity": 1.0
+            },
+            {
+                "product_name": "Schweppes Tonic Water 330ml Can",
+                "quantity": 1.0
+            }
+        ]
+    },
+    {
+        "key": "cocktail_whiskey_sprite",
+        "product_name": "Whiskey & Sprite",
+        "category_slug": "cocktails",
+        "selling_price": 7.0,
+        "cost_price": 0.0,
+        "is_bar": true,
+        "is_kitchen": false,
+        "ingredients": [
+            {
+                "product_name": "Jack Daniel's Single Barrel 700ml",
+                "quantity": 1.0
+            },
+            {
+                "product_name": "Sprite 330ml Can",
+                "quantity": 1.0
+            }
+        ]
+    },
+    {
+        "key": "cocktail_vodka_appletiser",
+        "product_name": "Vodka & Appletiser",
+        "category_slug": "cocktails",
+        "selling_price": 6.0,
+        "cost_price": 0.0,
+        "is_bar": true,
+        "is_kitchen": false,
+        "ingredients": [
+            {
+                "product_name": "Grey Goose Vodka 1L",
+                "quantity": 1.0
+            },
+            {
+                "product_name": "Appletiser 330ml Can",
+                "quantity": 1.0
+            }
+        ]
+    },
+    {
+        "key": "dish_steak_and_chips",
+        "product_name": "Steak & Chips",
+        "category_slug": "mains",
+        "selling_price": 12.0,
+        "cost_price": 0.0,
+        "is_bar": false,
+        "is_kitchen": true,
+        "ingredients": [
+            {
+                "product_name": "Beef Steak 250g",
+                "quantity": 1.0
+            },
+            {
+                "product_name": "Potatoes 1kg",
+                "quantity": 0.3
+            }
+        ]
+    },
+    {
+        "key": "dish_grilled_chicken_and_rice",
+        "product_name": "Grilled Chicken & Rice",
+        "category_slug": "mains",
+        "selling_price": 10.0,
+        "cost_price": 0.0,
+        "is_bar": false,
+        "is_kitchen": true,
+        "ingredients": [
+            {
+                "product_name": "Chicken Breast 1kg",
+                "quantity": 0.25
+            },
+            {
+                "product_name": "White Rice 1kg",
+                "quantity": 0.15
+            }
+        ]
+    }
+]

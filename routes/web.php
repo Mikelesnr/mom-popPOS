@@ -6,6 +6,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
 use App\Models\Shift;
 use Inertia\Inertia;
+use Illuminate\Support\Facades\Auth;
 
 Route::get('/', function () {
     return Inertia::render('Welcome', [
@@ -18,7 +19,7 @@ Route::get('/', function () {
 
 
 Route::get('/dashboard', function () {
-    $user = auth()->user();
+    $user = Auth::user();
 
     // Check if there is an open shift for this shop
     $currentShift = null;
@@ -59,7 +60,7 @@ Route::middleware('auth')->group(function () {
 
     // Register stock subrouter
     require __DIR__ . '/stock.php';
-
+    require __DIR__ . '/recipes.php';
 
     // Import Staff subrouter
     require __DIR__ . '/staff.php';
@@ -78,10 +79,11 @@ Route::middleware('auth')->group(function () {
 
     // Register Audit Sub-Router
     require __DIR__ . '/audit.php';
-
-    //Register License Sub-Router
-    require __DIR__ . '/license.php';
-
 });
 
+//Register License Sub-Router
+require __DIR__ . '/license.php';
+
 require __DIR__ . '/auth.php';
+
+require __DIR__ . '/admin.php';

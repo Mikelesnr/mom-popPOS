@@ -84,4 +84,9 @@ class Shop extends Model
     {
         return $this->hasMany(Shift::class, 'shop_id');
     }
+
+    public function license(): HasOne
+    {
+        return $this->hasOne(ShopLicense::class, 'shop_id');
+    }
 }
