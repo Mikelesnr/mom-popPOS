@@ -74,6 +74,46 @@ printer, so the bartender only hands out what is on a slip.
   the same as kitchen categories.
 - Run `php artisan migrate` (adds `categories.is_bar`, off by default).
 
+## Moving items between tables (managers)
+
+Managers and shop managers can move items from one open table to another, for
+when something was rung up on the wrong table or too much of it was. In table
+management, open a table and tap **Move Items**: tick the items, set how many of
+each to move (all of a line, or part of it), pick the other table, and confirm.
+
+- Moving part of a line splits it. The rest stays, and the part moved becomes a
+  new line on the other table. Both table totals are recomputed.
+- Only tables that are still **open** can be used. A deferred or closed table has
+  already been uploaded to the server, so changing its items here would no
+  longer match it.
+- Each moved line records where it came from, when, and by whom
+  (`moved_from`, `moved_at`, `moved_by`).
+- It is all or nothing: if any part of a request is not valid, nothing moves.
+- Devices that are linked see the move right away, the same as any other change
+  to a table.
+- Transfer Table (change which staff member owns a table) is unchanged.
+
+## Background sync
+
+On top of the Sync button, the till now uploads finished sales on its own every
+30 minutes (a little random, so devices in one shop do not all upload together),
+while the app is open and the device is online and something is waiting.
+
+- It runs the same upload as the Sync button, orders first and then tables.
+  "Something is waiting" uses exactly the same rules as the upload, so open
+  tables and anything still being entered are never uploaded.
+- It only uploads. Stock counts and stock additions are still sent only when
+  staff choose to.
+- The Sync button and the background sync share one lock, so they never run at
+  the same time.
+- Being offline is silent. A server refusal (for example "Shift out of sync")
+  shows one message at most once an hour.
+- The time of the last background sync is kept on the device
+  (`terminal_last_background_sync`).
+- The server now deducts stock only the first time an order item reaches it, so
+  an item that is uploaded again (a retry, a deferred table uploaded again when
+  it is closed, or another device holding a copy) cannot take stock down twice.
+
 ### Automatic receipts (managers)
 
 By default nothing changes: receipts print when someone taps Print. A manager,

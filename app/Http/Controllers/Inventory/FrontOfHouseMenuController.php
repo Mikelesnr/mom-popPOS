@@ -29,10 +29,9 @@ class FrontOfHouseMenuController extends Controller
         $categories = Category::where('shop_id', $shopId)
             ->with([
                 'products' => function ($query) {
-                    $query->with('bottle')
-                        ->with('unit')
-                        ->with('stock');
-                }
+                    $query->with(['bottle', 'unit', 'stock', 'recipe.ingredients'])
+                        ->where('is_sellable', true); // hide ingredients from the POS menu
+                },
             ])
             ->get();
 

@@ -90,4 +90,14 @@ class Product extends Model
     {
         return $this->hasOne(ProductCost::class, 'product_id');
     }
+
+    public function recipe(): HasOne
+    {
+        return $this->hasOne(Recipe::class, 'product_id');
+    }
+
+    public function usedInRecipes(): HasMany
+    {
+        return $this->hasMany(RecipeIngredient::class, 'ingredient_product_id');
+    }
 }

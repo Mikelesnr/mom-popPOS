@@ -8,6 +8,7 @@ import WasteLogForm from "@/Components/Stock/WasteLogForm";
 import StockCountWorksheet from "@/Components/Stock/StockCountWorksheet";
 import Cashup from "@/Components/Cashup/Cashup";
 import ExpenseManager from "@/Components/Expenses/ExpenseManager";
+import RecipesManager from "@/Components/Stock/RecipesManager";
 
 const NAV_ITEMS = [
     { key: "pos", label: "POS Terminal" },
@@ -18,13 +19,17 @@ const NAV_ITEMS = [
     { key: "stock-count", label: "Stock Count" },
     { key: "cashup", label: "Cashup" },
     { key: "expense", label: "Expenses" },
+    { key: "recipes", label: "Recipes" },
 ];
 
 export default function Manager({ auth }) {
     const [view, setView] = useState(() => {
         return localStorage.getItem("terminalView") || "pos";
     });
+
     const [isMenuOpen, setIsMenuOpen] = useState(false);
+
+    const [showRecipes, setShowRecipes] = useState(false);
 
     useEffect(() => {
         localStorage.setItem("terminalView", view);
@@ -75,14 +80,14 @@ export default function Manager({ auth }) {
                         <button
                             key={item.key}
                             onClick={() => {
-                                setView(item.key);
+                                if (item.key === "recipes") { setShowRecipes(true); }
+                                else { setView(item.key); }
                                 setIsMenuOpen(false);
                             }}
-                            className={`px-4 py-2 text-left rounded-lg hover:bg-gray-50 text-sm font-medium ${
-                                view === item.key
-                                    ? "bg-[#14352E] text-white"
-                                    : "text-stone-700"
-                            }`}
+                            className={`px-4 py-2 text-left rounded-lg hover:bg-gray-50 text-sm font-medium ${view === item.key
+                                ? "bg-[#14352E] text-white"
+                                : "text-stone-700"
+                                }`}
                         >
                             {item.label}
                         </button>
@@ -115,6 +120,7 @@ export default function Manager({ auth }) {
                 {view === "cashup" && <Cashup />}
                 {view === "expense" && <ExpenseManager />}
             </div>
+            <RecipesManager open={showRecipes} onClose={() => setShowRecipes(false)} />
         </div>
     );
 }

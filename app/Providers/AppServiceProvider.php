@@ -18,6 +18,9 @@ use App\Services\BottleProductCreator;
 use App\Services\ProductUpdater;
 use App\Services\BottleProductUpdater;
 use App\Services\UnitPrice;
+use App\Services\RecipeDeductionService;
+use App\Services\DeductionRouter;
+use App\Models\OrderItem;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -80,6 +83,17 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
+        $this->app->singleton(RecipeDeductionService::class, function ($app) {
+            return new RecipeDeductionService();
+        });
+
+        $this->app->singleton(DeductionRouter::class, function ($app) {
+            return new DeductionRouter(
+                $app->make(UnitDeductionService::class),
+                $app->make(LiquorDeductionService::class),
+                $app->make(RecipeDeductionService::class),
+            );
+        });
     }
 
     /**
