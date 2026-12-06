@@ -305,11 +305,11 @@ class AdminShopController extends Controller
                 'expires_at' => $license->expiresAt()->toDateString(),
                 'days_remaining' => $license->daysRemaining(),
                 'is_currently_valid' => $license->isCurrentlyValid(),
+                'is_expiring_soon' => $license->isCurrentlyValid()
+                    && $license->daysRemaining() <= config('license.expiring_soon_days', 10),
                 'notes' => $license->notes,
             ] : null,
             'has_explicit_license' => $license !== null,
-            'is_expiring_soon' => $license->isCurrentlyValid()
-                && $license->daysRemaining() <= config('license.expiring_soon_days', 10),
         ];
     }
 
