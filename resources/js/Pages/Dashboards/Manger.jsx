@@ -9,6 +9,7 @@ import StockCountWorksheet from "@/Components/Stock/StockCountWorksheet";
 import Cashup from "@/Components/Cashup/Cashup";
 import ExpenseManager from "@/Components/Expenses/ExpenseManager";
 import RecipesManager from "@/Components/Stock/RecipesManager";
+import StaffList from "@/Components/Shop/StaffList";
 
 const NAV_ITEMS = [
     { key: "pos", label: "POS Terminal" },
@@ -19,6 +20,7 @@ const NAV_ITEMS = [
     { key: "stock-count", label: "Stock Count" },
     { key: "cashup", label: "Cashup" },
     { key: "expense", label: "Expenses" },
+    { key: "staff", label: "Staff" },
     { key: "recipes", label: "Recipes" },
 ];
 
@@ -119,6 +121,13 @@ export default function Manager({ auth }) {
                 {view === "stock-count" && <StockCountWorksheet />}
                 {view === "cashup" && <Cashup />}
                 {view === "expense" && <ExpenseManager />}
+                {view === "staff" && (
+                    <StaffList
+                        authRole={auth.user.role?.value ?? auth.user.role}
+                        shopId={localStorage.getItem("terminal_shop_id")}
+                        shopType={localStorage.getItem("terminal_shop_type")}
+                    />
+                )}
             </div>
             <RecipesManager open={showRecipes} onClose={() => setShowRecipes(false)} />
         </div>

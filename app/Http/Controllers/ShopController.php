@@ -6,11 +6,18 @@ use App\Models\Shop;
 use App\Models\User;
 use App\Models\ShotSize;
 use App\Enums\ShopType;
+use App\Enums\UserRole;
 use App\Services\RegionAvailabilityChecker;
 use App\Services\ShopPrintSettings;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rules\Enum;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Hash;
+use App\Mail\OwnerInvitationMail;
+use Illuminate\Support\Facades\Mail;
+
 
 class ShopController extends Controller
 {
@@ -97,5 +104,134 @@ class ShopController extends Controller
             'shops'     => $shops,
             'synced_at' => now()->toDateTimeString(),
         ]);
+    }
+
+    public function addOwner(Request $request, Shop $shop)
+    {
+        $authUser = $request->user();
+        if (!$authUser->shopsOwned()->where('shops.id', $shop->id)->exists()) {
+            abort(403, 'Only an owner of this shop can add another owner.');
+        }
+
+        $validated = $request->validate([
+            'user_id' => ['nullable', 'uuid', 'exists:users,id', 'required_without:email'],
+            'name' => ['nullable', 'string', 'max:255', 'required_without:user_id'],
+            'email' => ['nullable', 'lowercase', 'email', 'max:255', 'unique:users', 'required_without:user_id'],
+        ]);
+
+        return DB::transaction(function () use ($validated, $shop, $authUser) {
+            if (!empty($validated['user_id'])) {
+                $user = User::findOrFail($validated['user_id']);
+                if ($user->shopsOwned()->where('shops.id', $shop->id)->exists()) {
+                    abort(422, 'This person already owns this shop.');
+                }
+                $tempPassword = null; // existing user keeps their password
+            } else {
+                $tempPassword = $this->generateTempPassword();
+
+                $user = User::create([
+                    'name' => $validated['name'],
+                    'email' => $validated['email'],
+                    'password' => Hash::make($tempPassword),
+                    'role' => UserRole::OWNER,
+                    'shop_id' => null,
+                    'email_verified_at' => now(),
+                    'must_change_password' => true,
+                ]);
+            }
+
+            $user->shopsOwned()->syncWithoutDetaching([$shop->id]);
+
+            if ($tempPassword) {
+                Mail::to($user->email)->send(new OwnerInvitationMail(
+                    $user,
+                    $shop,
+                    $tempPassword,
+                    $authUser,
+                ));
+            }
+
+            return response()->json([
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+            ], 201);
+        });
+    }
+
+    private function generateTempPassword(int $length = 16): string
+    {
+        // No ambiguous characters (0/O, 1/l/I) so it's easy to type from an email.
+        $alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+        $out = '';
+        $max = strlen($alphabet) - 1;
+        for ($i = 0; $i < $length; $i++) {
+            $out .= $alphabet[random_int(0, $max)];
+        }
+        return $out;
+    }
+
+    public function removeOwner(Request $request, Shop $shop, User $user)
+    {
+        $authUser = $request->user();
+        if (!$authUser->shopsOwned()->where('shops.id', $shop->id)->exists()) {
+            abort(403, 'Only an owner of this shop can remove an owner.');
+        }
+
+        if (!$user->shopsOwned()->where('shops.id', $shop->id)->exists()) {
+            abort(404, 'This person is not an owner of this shop.');
+        }
+
+        // Don't remove the last owner.
+        $ownerCount = $shop->owners()->count();
+        if ($ownerCount <= 1) {
+            abort(422, 'You cannot remove the last owner of a shop. Add another owner first.');
+        }
+
+        // Don't let an owner remove themselves.
+        if ($user->id === $authUser->id) {
+            abort(422, 'You cannot remove yourself as an owner. Ask another owner to do it, or add a second owner first.');
+        }
+
+        $user->shopsOwned()->detach($shop->id);
+
+        return response()->noContent();
+    }
+
+    public function listOwners(Shop $shop)
+    {
+        Gate::authorize('management', $shop->id);
+
+        return response()->json(
+            $shop->owners()->select('users.id', 'users.name', 'users.email')->get()
+        );
+    }
+
+    public function ownerCandidates(Request $request, Shop $shop)
+    {
+        $authUser = $request->user();
+        if (!$authUser->shopsOwned()->where('shops.id', $shop->id)->exists()) {
+            abort(403);
+        }
+
+        $existingOwnerIds = $shop->owners()->pluck('users.id');
+
+        $candidates = User::whereNotIn('id', $existingOwnerIds)
+            ->where(function ($q) {
+                $q->where('role', UserRole::OWNER)
+                    ->orWhereIn('role', [
+                        UserRole::SHOP_MANAGER,
+                        UserRole::MANAGER,
+                        UserRole::CASHIER,
+                        UserRole::STAFF,
+                        UserRole::BARTENDER,
+                        UserRole::WAITER,
+                    ]);
+            })
+            ->select('id', 'name', 'email', 'role')
+            ->orderBy('name')
+            ->get();
+
+        return response()->json($candidates);
     }
 }

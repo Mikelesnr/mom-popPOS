@@ -115,4 +115,12 @@ class User extends Authenticatable
             ->withPivot('role')
             ->withTimestamps();
     }
+
+    public function isRootAdmin(): bool
+    {
+        $rootEmail = config('services.admin.email');
+        return $this->role === UserRole::SYSTEM_ADMIN
+            && $rootEmail
+            && strtolower($this->email) === strtolower($rootEmail);
+    }
 }

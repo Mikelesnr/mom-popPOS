@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\AdminShopController;
+use App\Http\Controllers\Admin\AdminUserController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -34,4 +35,12 @@ Route::middleware(['auth', 'can:system-admin'])
         // with admin-event logging attached.
         Route::patch('/shops/{shop}/license', [AdminShopController::class, 'update'])
             ->name('shops.license.update');
+
+        // Platform users (new)
+        Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');
+        Route::post('/users', [AdminUserController::class, 'store'])->name('users.store');
+        Route::patch('/users/{user}', [AdminUserController::class, 'update'])->name('users.update');
+        Route::delete('/users/{user}', [AdminUserController::class, 'destroy'])->name('users.destroy');
+        Route::post('/users/{user}/send-password-reset', [AdminUserController::class, 'sendPasswordReset'])
+            ->name('users.send-password-reset');
     });
