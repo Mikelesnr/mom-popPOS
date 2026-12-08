@@ -11,6 +11,7 @@ import ExpenseManager from "@/Components/Expenses/ExpenseManager";
 import AllTables from "@/Components/Sales/ALLTables";
 import AuditComponent from "@/Components/Audit/AuditComponent";
 import RecipesManager from "@/Components/Stock/RecipesManager";
+import StaffList from "@/Components/Shop/StaffList";
 
 const NAV_ITEMS = [
     { key: "pos", label: "POS Terminal" },
@@ -22,6 +23,7 @@ const NAV_ITEMS = [
     { key: "stock-count", label: "Stock Count" },
     { key: "cashup", label: "Cashup" },
     { key: "expense", label: "Expenses" },
+    { key: "staff", label: "Staff" },
     { key: "audit", label: "Audit" },
     { key: "recipes", label: "Recipes" },
 ];
@@ -128,6 +130,13 @@ export default function ShopManager({ auth }) {
                 {view === "expense" && <ExpenseManager />}
                 {view === "tables" && <AllTables />}
                 {view === "audit" && <AuditComponent shopId={shopId} />}
+                {view === "staff" && (
+                    <StaffList
+                        authRole={auth.user.role?.value ?? auth.user.role}
+                        shopId={localStorage.getItem("terminal_shop_id")}
+                        shopType={localStorage.getItem("terminal_shop_type")}
+                    />
+                )}
             </div>
             <RecipesManager open={showRecipes} onClose={() => setShowRecipes(false)} />
         </div>

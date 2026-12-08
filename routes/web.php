@@ -87,3 +87,11 @@ require __DIR__ . '/license.php';
 require __DIR__ . '/auth.php';
 
 require __DIR__ . '/admin.php';
+
+Route::get('/privacy-policy', function () {
+    return Inertia::render('Legal/PrivacyPolicy');
+})->name('privacy.policy');
+
+Route::get('/terms-of-use', function () {
+    return Inertia::render('Legal/TermsOfUse');
+})->name('terms.of.use');

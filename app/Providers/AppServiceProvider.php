@@ -20,7 +20,10 @@ use App\Services\BottleProductUpdater;
 use App\Services\UnitPrice;
 use App\Services\RecipeDeductionService;
 use App\Services\DeductionRouter;
-use App\Models\OrderItem;
+use App\Mail\Transport\GmailApiTransport;
+use Google\Client as GoogleClient;
+use Google\Service\Gmail;
+use Illuminate\Support\Facades\Mail;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -217,6 +220,30 @@ class AppServiceProvider extends ServiceProvider
             }
 
             return false;
+        });
+
+        Mail::extend('gmail-api', function (array $config = []) {
+            $client = new GoogleClient();
+            $client->setClientId($config['client_id']);
+            $client->setClientSecret($config['client_secret']);
+            $client->addScope(Gmail::GMAIL_SEND);
+            $client->setAccessType('offline');
+
+            // Do NOT call setAccessToken() with just a refresh_token.
+            // Exchange the refresh token for a real access token instead.
+            $token = $client->fetchAccessTokenWithRefreshToken($config['refresh_token']);
+
+            // If the refresh token itself is invalid, fail loudly.
+            if (isset($token['error'])) {
+                throw new \RuntimeException(
+                    'Gmail API token refresh failed: ' . ($token['error_description'] ?? $token['error'])
+                );
+            }
+
+            // Now the client has a valid access_token + refresh_token internally.
+            $client->setAccessToken($token);
+
+            return new GmailApiTransport($client);
         });
     }
 }

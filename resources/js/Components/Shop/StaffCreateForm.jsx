@@ -33,19 +33,18 @@ export default function StaffCreateForm({ authRole, shopType, shopId }) {
     const availableRoles = useMemo(() => {
         let roles = [];
         if (authRole === "owner") {
-            roles = ["owner", "shop_manager", "manager", "staff"];
+            roles = ["shop_manager", "manager", "cashier", "staff", "bartender", "waiter"];
         } else if (authRole === "shop_manager") {
-            roles = ["manager", "staff"];
+            roles = ["manager", "cashier", "staff", "bartender", "waiter"];
         } else if (authRole === "manager") {
-            roles = ["staff"];
+            roles = ["cashier", "staff", "bartender", "waiter"];
         }
 
+        // Normal shops don't have bar roles.
         if (localShopType === "shop") {
-            return roles.filter(
-                (role) => !["bartender", "waiter"].includes(role),
-            );
+            return roles.filter((role) => !["bartender", "waiter"].includes(role));
         }
-        return [...roles, "bartender", "waiter"];
+        return roles;
     }, [authRole, localShopType]);
 
     const submit = (e) => {
