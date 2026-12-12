@@ -75,7 +75,7 @@ jobs:
             composer install --no-dev --optimize-autoloader --no-interaction
 
             echo "==> Installing and building React/Inertia assets"
-            npm ci
+            npm install --no-audit --no-fund
             npm run build
 
             echo "==> Running database migrations"
@@ -87,7 +87,14 @@ jobs:
             php artisan view:cache
             php artisan event:cache
 
-            echo "==> Applying file permissions and reloading services"
-            sudo /usr/local/bin/fix-app-permissions.sh
+            echo "==> Applying file permissions"
+            if [ -f "/usr/local/bin/fix-app-permissions.sh" ]; then
+              sudo /usr/local/bin/fix-app-permissions.sh
+            else
+              echo "==> Script not found, applying standard permissions inline..."
+              sudo chown -R $USER:www-data /var/www/mom-popPOS
+              sudo chmod -R 775 /var/www/mom-popPOS/storage
+              sudo chmod -R 775 /var/www/mom-popPOS/bootstrap/cache
+            fi
 
             echo "==> Deploy complete!"
