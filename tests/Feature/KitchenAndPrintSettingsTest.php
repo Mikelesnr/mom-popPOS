@@ -41,7 +41,7 @@ class KitchenAndPrintSettingsTest extends TestCase
 
         $this->actingAs($manager)
             ->postJson(route('inventory.categories.store'), ['name' => 'Grill', 'is_kitchen' => true])
-            ->assertOk()
+            ->assertCreated()
             ->assertJsonPath('is_kitchen', true);
 
         $this->assertTrue(Category::where('name', 'Grill')->firstOrFail()->is_kitchen);
@@ -52,7 +52,7 @@ class KitchenAndPrintSettingsTest extends TestCase
         $shop = $this->shop();
         $this->actingAs($this->staff($shop, UserRole::MANAGER))
             ->postJson(route('inventory.categories.store'), ['name' => 'Beers'])
-            ->assertOk()
+            ->assertCreated()
             ->assertJsonPath('is_kitchen', false);
     }
 
@@ -244,13 +244,13 @@ class KitchenAndPrintSettingsTest extends TestCase
 
         $this->actingAs($manager)
             ->postJson(route('inventory.categories.store'), ['name' => 'Beers', 'is_bar' => true])
-            ->assertOk()
+            ->assertCreated()
             ->assertJsonPath('is_bar', true)
             ->assertJsonPath('is_kitchen', false);
 
         $this->actingAs($manager)
             ->postJson(route('inventory.categories.store'), ['name' => 'Grill'])
-            ->assertOk()
+            ->assertCreated()
             ->assertJsonPath('is_bar', false);
     }
 
