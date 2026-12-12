@@ -17,7 +17,6 @@ Route::get('/', function () {
     ]);
 });
 
-
 Route::get('/dashboard', function () {
     $user = Auth::user();
 
@@ -45,12 +44,10 @@ Route::get('/dashboard', function () {
     ]);
 })->middleware(['auth', 'verified'])->name('dashboard');
 
-
 Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
-
 
     // Register Inventory Sub-Router
     require __DIR__ . '/inventory_pwa.php';
@@ -65,10 +62,10 @@ Route::middleware('auth')->group(function () {
     // Import Staff subrouter
     require __DIR__ . '/staff.php';
 
-    //Import Shops subrouter
+    // Import Shops subrouter
     require __DIR__ . '/shops.php';
 
-    //Import espense sunrouter
+    // Import expense subrouter
     require __DIR__ . '/expenses.php';
 
     // Register Cashup Sub-Router
@@ -81,11 +78,13 @@ Route::middleware('auth')->group(function () {
     require __DIR__ . '/audit.php';
 });
 
-//Register License Sub-Router
+// Register License Sub-Router
 require __DIR__ . '/license.php';
 
+// Authentication routes
 require __DIR__ . '/auth.php';
 
+// Admin routes (Verify routes/admin.php doesn't duplicate auth routes!)
 require __DIR__ . '/admin.php';
 
 Route::get('/privacy-policy', function () {
