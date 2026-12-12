@@ -89,12 +89,16 @@ jobs:
 
             echo "==> Applying file permissions"
             if [ -f "/usr/local/bin/fix-app-permissions.sh" ]; then
-              sudo /usr/local/bin/fix-app-permissions.sh
+              /usr/local/bin/fix-app-permissions.sh
             else
               echo "==> Script not found, applying standard permissions inline..."
-              sudo chown -R $USER:www-data /var/www/mom-popPOS
-              sudo chmod -R 775 /var/www/mom-popPOS/storage
-              sudo chmod -R 775 /var/www/mom-popPOS/bootstrap/cache
+              chown -R www-data:www-data /var/www/mom-popPOS
+              chmod -R 775 /var/www/mom-popPOS/storage
+              chmod -R 775 /var/www/mom-popPOS/bootstrap/cache
             fi
+
+            echo "==> Reloading PHP-FPM and Nginx services"
+            systemctl reload php8.5-fpm || service php8.5-fpm reload
+            systemctl reload nginx || service nginx reload
 
             echo "==> Deploy complete!"
