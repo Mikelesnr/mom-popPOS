@@ -17,6 +17,7 @@ import {
 import toast from "react-hot-toast";
 import { BillTemplate } from "./BillTemplate";
 import { useDeviceSync } from "@/Components/Devices/DeviceSyncProvider";
+import { withSyncLock } from "@/Utils/syncLock";
 import { useReactToPrint } from "react-to-print";
 
 export default function TerminalPointOfSale() {
@@ -59,7 +60,7 @@ export default function TerminalPointOfSale() {
 
     // If a bill printer on another device is selected (Shop devices panel),
     // send the bill there. Returns false to fall through to local printing.
-    const { printBill } = useDeviceSync();
+    const { printBill, isKitchenCategory, isBarCategory } = useDeviceSync();
     const printBillRemote = () =>
         printBill({
             title: activeTable ? "Table Bill" : "Receipt",
@@ -117,6 +118,8 @@ export default function TerminalPointOfSale() {
             unit_price: item.unit_price,
             subtotal: item.subtotal,
             metadata: item.metadata,
+            is_kitchen: !!item.is_kitchen,
+            is_bar: !!item.is_bar,
             placed: item.placed,
         }));
         setCart(cartItems);
@@ -129,10 +132,13 @@ export default function TerminalPointOfSale() {
         toast.dismiss(); // Clean slate for the new sync attempt[cite: 1]
 
         try {
-            await syncOrdersToServer();
-            await syncTablesToServer();
-            await refreshCatalogFromServer();
-            await syncInventoryLocal();
+            // One sync at a time: the background sync uses the same lock.
+            await withSyncLock(async () => {
+                await syncOrdersToServer();
+                await syncTablesToServer();
+                await refreshCatalogFromServer();
+                await syncInventoryLocal();
+            });
 
             toast.success("Sync complete!");
         } catch (err) {
@@ -165,6 +171,16 @@ export default function TerminalPointOfSale() {
     }, [shopId, activeCategory]);
 
     const addToCart = (product, metadata, quantity = 1) => {
+        // Items from a kitchen category are also sent to the kitchen printer
+        // when the order is placed. Everything stays on the normal bill.
+        const owner = categories.find((c) =>
+            c.products?.some((p) => p.id === product.id),
+        );
+        const isKitchenItem = isKitchenCategory(owner);
+        // Bar items also print a slip on the bar device (unless the person
+        // ringing them up is working in the bar).
+        const isBarItem = isBarCategory(owner);
+
         setCart((currentCart) => {
             const uniqueId = Date.now();
             const cartItemId = `${product.id}-${metadata.type}-${uniqueId}`;
@@ -185,6 +201,8 @@ export default function TerminalPointOfSale() {
                     unit_price: parseFloat(price),
                     subtotal: parseFloat(price) * quantity,
                     metadata,
+                    is_kitchen: isKitchenItem,
+                    is_bar: isBarItem,
                     placed: 0,
                     orderable_id: null,
                     orderable_type: null,

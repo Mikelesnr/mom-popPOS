@@ -66,4 +66,33 @@ class NewPasswordController extends Controller
             'email' => [trans($status)],
         ]);
     }
+
+    public function showForcedChange(Request $request): Response|RedirectResponse
+    {
+        // Belt and braces: if the user somehow reaches this page without the flag,
+        // send them home. Otherwise show the forced-change form.
+        if (!$request->user()->must_change_password) {
+            return redirect()->route('dashboard');
+        }
+
+        return Inertia::render('Auth/ChangeRequired', [
+            'email' => $request->user()->email,
+        ]);
+    }
+
+    public function storeForcedChange(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'current_password' => ['required', 'current_password'],
+            'password' => ['required', 'confirmed', Rules\Password::defaults()],
+        ]);
+
+        $request->user()->update([
+            'password' => Hash::make($validated['password']),
+            'must_change_password' => false,
+        ]);
+
+        return redirect()->route('dashboard')
+            ->with('status', 'password-changed');
+    }
 }

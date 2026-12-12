@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from "react";
-import { X, Scale, Beaker, Zap } from "lucide-react";
+import { X, Scale, AlertTriangle, Zap } from "lucide-react";
 import ShotCounter from "@/Utils/ShotCounter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";

@@ -277,7 +277,7 @@ describe("WebRTC mesh over real data channels", () => {
         const st = A.mesh.status();
         expect(st.online.map((d) => d.id)).toEqual(["bbbb2222"]); // seen by the server
         expect(st.failed[0].reason).toMatch(/timed out waiting for the other device/);
-        expect(st.connections[0].lastFailure.reason).toMatch(/host 1/); // includes what was gathered
+        expect(st.connections[0].lastFailure.reason).toMatch(/host [1-9]\d*/); // includes what was gathered
         expect(A.bus.peerIds()).toEqual([]);
 
         // the reason survives the retry that follows

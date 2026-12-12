@@ -56,4 +56,10 @@ Route::middleware('auth')->group(function () {
 
     Route::post('logout', [AuthenticatedSessionController::class, 'destroy'])
         ->name('logout');
+
+    Route::get('/password/change-required', [NewPasswordController::class, 'showForcedChange'])
+        ->name('password.change-required');
+
+    Route::put('/password/change-required', [NewPasswordController::class, 'storeForcedChange'])
+        ->name('password.change-required.store');
 });

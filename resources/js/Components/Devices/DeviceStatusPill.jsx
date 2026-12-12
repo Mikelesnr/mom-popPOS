@@ -12,6 +12,7 @@ export default function DeviceStatusPill() {
     const [nameDraft, setNameDraft] = useState(null);
     const [diagText, setDiagText] = useState("");
     const [copied, setCopied] = useState(false);
+    const [savingSetting, setSavingSetting] = useState(false);
 
     if (!sync.enabled) return null;
 
@@ -140,6 +141,72 @@ export default function DeviceStatusPill() {
                         />
                         A printer is connected to this device
                     </label>
+                    <label className="flex min-h-[44px] items-center gap-3 text-sm text-stone-700">
+                        <input
+                            type="checkbox"
+                            checked={sync.isKitchen}
+                            onChange={(e) => sync.setKitchen(e.target.checked)}
+                            className="h-5 w-5 rounded border-stone-300 text-[#14352E] focus:ring-[#14352E]"
+                        />
+                        This is the kitchen device
+                    </label>
+                    {sync.isKitchen && (
+                        <p className="mb-1 text-xs text-stone-500">
+                            Items from kitchen categories print here automatically, whichever
+                            device takes the order. Bills and receipts still print where
+                            they are rung.
+                        </p>
+                    )}
+                    <label className="flex min-h-[44px] items-center gap-3 text-sm text-stone-700">
+                        <input
+                            type="checkbox"
+                            checked={sync.isBar}
+                            onChange={(e) => sync.setBar(e.target.checked)}
+                            className="h-5 w-5 rounded border-stone-300 text-[#14352E] focus:ring-[#14352E]"
+                        />
+                        This is the bar device
+                    </label>
+                    {sync.isBar && (
+                        <p className="mb-1 text-xs text-stone-500">
+                            When a waiter rings up bar items, a slip prints here so nothing
+                            leaves the bar without being on the bill. Slips are not printed
+                            for bartenders, or for managers working in the bar.
+                        </p>
+                    )}
+
+                    {/* Managers can say where they are working right now */}
+                    {sync.canSwitchPosition && (
+                        <div className="mt-2">
+                            <p className="mb-1 text-xs font-medium uppercase tracking-wide text-stone-500">
+                                Where are you working?
+                            </p>
+                            <div className="grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1">
+                                {[
+                                    { value: false, label: "On the floor" },
+                                    { value: true, label: "In the bar" },
+                                ].map((o) => (
+                                    <button
+                                        key={o.label}
+                                        type="button"
+                                        onClick={() => sync.setWorkingInBar(o.value)}
+                                        aria-pressed={sync.inBar === o.value}
+                                        className={`min-h-[44px] rounded-lg text-sm font-semibold ${
+                                            sync.inBar === o.value
+                                                ? "bg-[#14352E] text-white shadow"
+                                                : "text-stone-600 hover:bg-stone-200"
+                                        }`}
+                                    >
+                                        {o.label}
+                                    </button>
+                                ))}
+                            </div>
+                            <p className="mt-1 text-xs text-stone-500">
+                                {sync.inBar
+                                    ? "Your orders do not print bar slips while you work in the bar."
+                                    : "Your bar orders print a slip on the bar device, like a waiter's."}
+                            </p>
+                        </div>
+                    )}
 
                     {/* Other devices */}
                     <div className="mt-4 border-t border-stone-100 pt-3">
@@ -153,6 +220,16 @@ export default function DeviceStatusPill() {
                                         <div className="flex items-center justify-between gap-2">
                                             <span className="font-medium text-stone-800">{p.name}</span>
                                             <span className="flex items-center gap-1.5">
+                                                {p.isKitchen && (
+                                                    <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-800">
+                                                        Kitchen
+                                                    </span>
+                                                )}
+                                                {p.isBar && (
+                                                    <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                                                        Bar
+                                                    </span>
+                                                )}
                                                 {p.canPrint && (
                                                     <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
                                                         Printer
@@ -196,21 +273,43 @@ export default function DeviceStatusPill() {
                             printers={printerOptions}
                             emptyLabel="This device (browser print)"
                         />
-                        <RouteSelect
-                            label="Send kitchen tickets to"
-                            value={sync.routes.kitchen}
-                            onChange={(v) => sync.setRoute("kitchen", v)}
-                            printers={printerOptions}
-                            emptyLabel="Off"
-                        />
-                        {[sync.routes.bill, sync.routes.kitchen].some(
-                            (id) => id && !printerOptions.some((p) => p.id === id),
-                        ) && (
-                            <p className="text-xs text-amber-700">
-                                A chosen printer is offline right now.
-                            </p>
-                        )}
+                        {sync.routes.bill &&
+                            !printerOptions.some((p) => p.id === sync.routes.bill) && (
+                                <p className="text-xs text-amber-700">
+                                    The chosen bill printer is offline right now.
+                                </p>
+                            )}
                     </div>
+
+                    {/* Shop-wide settings, managers only */}
+                    {sync.canManageShop && (
+                        <div className="mt-4 border-t border-stone-100 pt-3">
+                            <p className="mb-1 text-xs font-medium uppercase tracking-wide text-stone-500">
+                                Shop settings
+                            </p>
+                            <label className="flex min-h-[44px] items-start gap-3 text-sm text-stone-700">
+                                <input
+                                    type="checkbox"
+                                    checked={sync.shopSettings.autoPrintReceipts}
+                                    disabled={savingSetting}
+                                    onChange={async (e) => {
+                                        setSavingSetting(true);
+                                        await sync.setAutoPrintReceipts(e.target.checked);
+                                        setSavingSetting(false);
+                                    }}
+                                    className="mt-0.5 h-5 w-5 shrink-0 rounded border-stone-300 text-[#14352E] focus:ring-[#14352E]"
+                                />
+                                <span>
+                                    Print the customer's receipt automatically when an order
+                                    or table is paid
+                                    <span className="block text-xs text-stone-500">
+                                        Applies to every device in the shop. Turn it off to
+                                        save paper and print only when asked.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                    )}
 
                     <div className="mt-4 grid grid-cols-2 gap-2">
                         <button

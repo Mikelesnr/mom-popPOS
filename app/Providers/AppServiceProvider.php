@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\URL;
+use App\Models\Shop;
 use App\Models\User;
 use App\Enums\UserRole;
 use App\Services\UnitDeductionService;
@@ -17,6 +18,12 @@ use App\Services\BottleProductCreator;
 use App\Services\ProductUpdater;
 use App\Services\BottleProductUpdater;
 use App\Services\UnitPrice;
+use App\Services\RecipeDeductionService;
+use App\Services\DeductionRouter;
+use App\Mail\Transport\GmailApiTransport;
+use Google\Client as GoogleClient;
+use Google\Service\Gmail;
+use Illuminate\Support\Facades\Mail;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -79,6 +86,17 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
+        $this->app->singleton(RecipeDeductionService::class, function ($app) {
+            return new RecipeDeductionService();
+        });
+
+        $this->app->singleton(DeductionRouter::class, function ($app) {
+            return new DeductionRouter(
+                $app->make(UnitDeductionService::class),
+                $app->make(LiquorDeductionService::class),
+                $app->make(RecipeDeductionService::class),
+            );
+        });
     }
 
     /**
@@ -183,6 +201,12 @@ class AppServiceProvider extends ServiceProvider
                 && Gate::forUser($user)->allows('operate-pos', $user->shop_id);
         });
 
+        // Shop print settings (auto-print receipts): owners of the shop and its
+        // managers or shop managers. Built on the 'management' gate.
+        Gate::define('manage-shop-print-settings', function (User $user, Shop $shop) {
+            return Gate::forUser($user)->allows('management', $shop->id);
+        });
+
         Gate::define('management', function (User $user, $shopId = null) {
             // 1. Owners check the shopsOwned relationship
             if ($user->role === UserRole::OWNER) {
@@ -196,6 +220,30 @@ class AppServiceProvider extends ServiceProvider
             }
 
             return false;
+        });
+
+        Mail::extend('gmail-api', function (array $config = []) {
+            $client = new GoogleClient();
+            $client->setClientId($config['client_id']);
+            $client->setClientSecret($config['client_secret']);
+            $client->addScope(Gmail::GMAIL_SEND);
+            $client->setAccessType('offline');
+
+            // Do NOT call setAccessToken() with just a refresh_token.
+            // Exchange the refresh token for a real access token instead.
+            $token = $client->fetchAccessTokenWithRefreshToken($config['refresh_token']);
+
+            // If the refresh token itself is invalid, fail loudly.
+            if (isset($token['error'])) {
+                throw new \RuntimeException(
+                    'Gmail API token refresh failed: ' . ($token['error_description'] ?? $token['error'])
+                );
+            }
+
+            // Now the client has a valid access_token + refresh_token internally.
+            $client->setAccessToken($token);
+
+            return new GmailApiTransport($client);
         });
     }
 }

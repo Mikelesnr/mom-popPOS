@@ -22,10 +22,12 @@ class OrderItem extends Model
         'unit_price',
         'subtotal',
         'metadata',
+        'unit_cost_at_sale',
     ];
 
     protected $casts = [
         'metadata' => InventoryItemType::class,
+        'unit_cost_at_sale' => 'decimal:3',
     ];
 
 

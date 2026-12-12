@@ -3,7 +3,6 @@ import axios from "axios";
 import {
     BarChart,
     Bar,
-    LineChart,
     Line,
     XAxis,
     YAxis,
@@ -24,8 +23,16 @@ import {
     Loader2,
     Lock,
     X,
+    Clock3,
+    MessageCircle,
+    RefreshCw,
 } from "lucide-react";
-import { getCachedPaidStatus, refreshPaidStatus } from "./LicenseStatus";
+import {
+    getCachedPaidStatus,
+    getCachedLicense,
+    refreshPaidStatus,
+    EXPIRING_SOON_DAYS,
+} from "./LicenseStatus";
 
 // Brand palette
 const COLORS = {
@@ -34,14 +41,15 @@ const COLORS = {
     gold: "#D4A017",
     cream: "#FDF8F0",
     slate: "#94a3b8",
+    bar: "#2B6CA3",
+    kitchen: "#E07B39",
+    neither: "#A8A29E",
 };
+
+const WHATSAPP_URL = "https://wa.me/263773270659";
 
 const money = (n) => `$${Number(n || 0).toFixed(2)}`;
 
-// Each row from the API is one closed shift (not one calendar day) — two
-// shifts on the same date (e.g. morning + afternoon) come back as two
-// separate rows. This builds a compact, human-readable label for each one
-// so the charts and tooltips can tell them apart at a glance.
 function shiftLabel(row) {
     if (!row.opened_at) return row.date;
     const opened = new Date(row.opened_at);
@@ -79,18 +87,36 @@ export default function AuditComponent({ shopId }) {
     const [auditData, setAuditData] = useState([]);
     const [selectedShiftId, setSelectedShiftId] = useState(null);
     const [isPaid, setIsPaid] = useState(getCachedPaidStatus());
+    const [license, setLicense] = useState(() => getCachedLicense());
+    const [refreshingLicense, setRefreshingLicense] = useState(false);
 
-    // Refresh the cached flag whenever this page is opened, so a device that's
-    // been logged in for weeks doesn't run on a stale value.
-    useEffect(() => {
+    const refreshLicense = async () => {
         if (!shopId) return;
-        refreshPaidStatus(shopId).then((data) => {
-            if (data) setIsPaid(data.paid_status);
-        });
+        setRefreshingLicense(true);
+        try {
+            const data = await refreshPaidStatus(shopId);
+            if (data) {
+                setIsPaid(data.paid_status);
+                setLicense({
+                    paid_status: data.paid_status,
+                    expires_at: data.expires_at ?? null,
+                    days_remaining: data.days_remaining ?? null,
+                    refreshed_at: new Date().toISOString(),
+                });
+            }
+        } finally {
+            setRefreshingLicense(false);
+        }
+    };
+
+    useEffect(() => {
+        refreshLicense();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [shopId]);
 
     useEffect(() => {
         if (shopId && isPaid) fetchAuditData();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [shopId, dateRange, isPaid]);
 
     if (!isPaid) {
@@ -118,7 +144,9 @@ export default function AuditComponent({ shopId }) {
                 <p className="text-xs text-stone-500">
                     Contact us on WhatsApp{" "}
                     <a
-                        href="https://wa.me/263773270659"
+                        href={WHATSAPP_URL}
+                        target="_blank"
+                        rel="noreferrer"
                         className="font-semibold underline"
                         style={{ color: COLORS.forest }}
                     >
@@ -126,6 +154,16 @@ export default function AuditComponent({ shopId }) {
                     </a>{" "}
                     to renew.
                 </p>
+                <button
+                    onClick={refreshLicense}
+                    disabled={refreshingLicense}
+                    className="inline-flex items-center gap-2 text-xs text-stone-500 hover:text-stone-700 disabled:opacity-50 mt-2"
+                >
+                    <RefreshCw
+                        className={`w-3 h-3 ${refreshingLicense ? "animate-spin" : ""}`}
+                    />
+                    Already renewed? Refresh
+                </button>
             </div>
         );
     }
@@ -136,7 +174,6 @@ export default function AuditComponent({ shopId }) {
             const response = await axios.get("/audit/data", {
                 params: { shopId, ...dateRange },
             });
-            console.log(response.data);
             setAuditData(response.data);
             setSelectedShiftId(null);
         } catch (error) {
@@ -146,41 +183,74 @@ export default function AuditComponent({ shopId }) {
         }
     };
 
-    // Chart-ready data — same rows as auditData, with a display label added
-    // for the X axis and tooltips.
     const chartData = useMemo(
         () =>
             auditData.map((d) => ({
                 ...d,
                 label: shiftLabel(d),
+                // Pre-compute the three cost-of-sales amounts (item + waste)
+                // so the station chart reads clean values without doing math
+                // inline in every bar.
+                stationBarCost:
+                    Number(d.itemCostBar || 0) + Number(d.wasteCostBar || 0),
+                stationKitchenCost:
+                    Number(d.itemCostKitchen || 0) +
+                    Number(d.wasteCostKitchen || 0),
+                stationNeitherCost:
+                    Number(d.itemCostNeither || 0) +
+                    Number(d.wasteCostNeither || 0),
             })),
         [auditData],
     );
 
-    // ---- Period totals (always visible, regardless of selection) ----
     const totals = useMemo(() => {
         const totalSales = auditData.reduce((a, d) => a + d.sales, 0);
         const totalVariance = auditData.reduce((a, d) => a + d.variance, 0);
         const avgCogsAfter =
             auditData.length > 0
                 ? auditData.reduce((a, d) => a + d.cogsPctAfter, 0) /
-                  auditData.length
+                auditData.length
                 : 0;
-        return { totalSales, totalVariance, avgCogsAfter };
+        const totalCogsBar = auditData.reduce(
+            (a, d) =>
+                a +
+                Number(d.itemCostBar || 0) +
+                Number(d.wasteCostBar || 0),
+            0,
+        );
+        const totalCogsKitchen = auditData.reduce(
+            (a, d) =>
+                a +
+                Number(d.itemCostKitchen || 0) +
+                Number(d.wasteCostKitchen || 0),
+            0,
+        );
+        return {
+            totalSales,
+            totalVariance,
+            avgCogsAfter,
+            totalCogsBar,
+            totalCogsKitchen,
+        };
     }, [auditData]);
 
-    // ---- The single shift currently selected via a chart click ----
     const selectedShift = useMemo(
         () => auditData.find((d) => d.shift_id === selectedShiftId) || null,
         [auditData, selectedShiftId],
     );
 
     const handleBarClick = (data) => {
-        // When clicking the Bar, 'data' is the object representing the clicked item
         if (data && data.shift_id) {
             setSelectedShiftId(data.shift_id);
         }
     };
+
+    const expiringSoon =
+        isPaid &&
+        license &&
+        typeof license.days_remaining === "number" &&
+        license.days_remaining >= 0 &&
+        license.days_remaining <= EXPIRING_SOON_DAYS;
 
     const CustomTooltip = ({ active, payload }) => {
         if (active && payload && payload.length > 0) {
@@ -252,6 +322,42 @@ export default function AuditComponent({ shopId }) {
         return null;
     };
 
+    const TooltipStation = ({ active, payload }) => {
+        if (active && payload && payload.length > 0) {
+            const data = payload[0].payload;
+            return (
+                <div className="bg-white p-3 border border-stone-200 shadow-lg text-xs rounded-lg w-64">
+                    <p className="font-bold border-b border-stone-100 pb-1 mb-2 text-stone-800">
+                        {data.label}
+                    </p>
+                    <p className="flex justify-between">
+                        <span style={{ color: COLORS.bar }}>Bar</span>
+                        <span className="font-semibold">
+                            {money(data.stationBarCost)}
+                        </span>
+                    </p>
+                    <p className="flex justify-between">
+                        <span style={{ color: COLORS.kitchen }}>Kitchen</span>
+                        <span className="font-semibold">
+                            {money(data.stationKitchenCost)}
+                        </span>
+                    </p>
+                    {data.stationNeitherCost > 0 && (
+                        <p className="flex justify-between">
+                            <span style={{ color: COLORS.neither }}>
+                                Unallocated
+                            </span>
+                            <span className="font-semibold">
+                                {money(data.stationNeitherCost)}
+                            </span>
+                        </p>
+                    )}
+                </div>
+            );
+        }
+        return null;
+    };
+
     return (
         <div
             className="p-6 rounded-xl shadow-sm border border-stone-200 space-y-6"
@@ -273,33 +379,71 @@ export default function AuditComponent({ shopId }) {
                     </p>
                 </div>
 
-                <div className="flex items-center gap-2 bg-white border border-stone-200 rounded-lg px-3 py-2">
-                    <CalendarRange size={16} className="text-stone-400" />
-                    <input
-                        type="date"
-                        value={dateRange.startDate}
-                        onChange={(e) =>
-                            setDateRange({
-                                ...dateRange,
-                                startDate: e.target.value,
-                            })
-                        }
-                        className="text-sm outline-none bg-transparent"
-                    />
-                    <span className="text-stone-300">→</span>
-                    <input
-                        type="date"
-                        value={dateRange.endDate}
-                        onChange={(e) =>
-                            setDateRange({
-                                ...dateRange,
-                                endDate: e.target.value,
-                            })
-                        }
-                        className="text-sm outline-none bg-transparent"
-                    />
+                <div className="flex items-center gap-2">
+                    <button
+                        onClick={refreshLicense}
+                        disabled={refreshingLicense}
+                        title="Refresh license status"
+                        className="p-2 rounded-lg border border-stone-200 bg-white text-stone-500 hover:text-stone-700 disabled:opacity-40"
+                    >
+                        <RefreshCw
+                            className={`w-4 h-4 ${refreshingLicense ? "animate-spin" : ""}`}
+                        />
+                    </button>
+                    <div className="flex items-center gap-2 bg-white border border-stone-200 rounded-lg px-3 py-2">
+                        <CalendarRange size={16} className="text-stone-400" />
+                        <input
+                            type="date"
+                            value={dateRange.startDate}
+                            onChange={(e) =>
+                                setDateRange({
+                                    ...dateRange,
+                                    startDate: e.target.value,
+                                })
+                            }
+                            className="text-sm outline-none bg-transparent"
+                        />
+                        <span className="text-stone-300">→</span>
+                        <input
+                            type="date"
+                            value={dateRange.endDate}
+                            onChange={(e) =>
+                                setDateRange({
+                                    ...dateRange,
+                                    endDate: e.target.value,
+                                })
+                            }
+                            className="text-sm outline-none bg-transparent"
+                        />
+                    </div>
                 </div>
             </div>
+
+            {/* Expiring-soon banner */}
+            {expiringSoon && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 flex items-start gap-3">
+                    <Clock3 className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" />
+                    <div className="text-sm flex-1">
+                        <p className="font-semibold text-amber-900">
+                            {license.days_remaining === 0
+                                ? "Your license expires today."
+                                : `Your license expires in ${license.days_remaining} day${license.days_remaining === 1 ? "" : "s"}.`}
+                        </p>
+                        <p className="text-amber-800 mt-0.5">
+                            Analytics will lock when it lapses.
+                        </p>
+                        <a
+                            href={WHATSAPP_URL}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 mt-2 text-xs font-semibold text-amber-900 underline"
+                        >
+                            <MessageCircle className="w-3 h-3" />
+                            Renew on WhatsApp
+                        </a>
+                    </div>
+                </div>
+            )}
 
             {loading ? (
                 <div className="flex items-center gap-2 text-sm text-stone-500 py-12 justify-center">
@@ -312,13 +456,13 @@ export default function AuditComponent({ shopId }) {
                 </div>
             ) : (
                 <>
-                    {/* ---- PERIOD TOTALS (always shown, across every shift in range) ---- */}
+                    {/* PERIOD TOTALS — three existing cards plus two for Bar and Kitchen */}
                     <div>
                         <h3 className="text-xs font-bold text-stone-500 uppercase tracking-wide mb-2">
                             Period Totals — {dateRange.startDate} to{" "}
                             {dateRange.endDate}
                         </h3>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                             <div className="bg-white rounded-lg border border-stone-200 p-4 flex items-center gap-3">
                                 <div
                                     className="p-2 rounded-md"
@@ -396,10 +540,50 @@ export default function AuditComponent({ shopId }) {
                                     </p>
                                 </div>
                             </div>
+
+                            <div className="bg-white rounded-lg border border-stone-200 p-4 flex items-center gap-3">
+                                <div
+                                    className="p-2 rounded-md"
+                                    style={{ backgroundColor: "#e8f1f8" }}
+                                >
+                                    <DollarSign
+                                        size={18}
+                                        style={{ color: COLORS.bar }}
+                                    />
+                                </div>
+                                <div>
+                                    <p className="text-xs text-stone-500">
+                                        Bar Cost of Sales
+                                    </p>
+                                    <p className="text-lg font-bold text-stone-800">
+                                        {money(totals.totalCogsBar)}
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="bg-white rounded-lg border border-stone-200 p-4 flex items-center gap-3">
+                                <div
+                                    className="p-2 rounded-md"
+                                    style={{ backgroundColor: "#fbeee2" }}
+                                >
+                                    <DollarSign
+                                        size={18}
+                                        style={{ color: COLORS.kitchen }}
+                                    />
+                                </div>
+                                <div>
+                                    <p className="text-xs text-stone-500">
+                                        Kitchen Cost of Sales
+                                    </p>
+                                    <p className="text-lg font-bold text-stone-800">
+                                        {money(totals.totalCogsKitchen)}
+                                    </p>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
-                    {/* ---- SELECTED SHIFT TOTALS (appears once a bar is clicked) ---- */}
+                    {/* SELECTED SHIFT TOTALS */}
                     {selectedShift && (
                         <div>
                             <div className="flex items-center justify-between mb-2">
@@ -458,7 +642,7 @@ export default function AuditComponent({ shopId }) {
                         </div>
                     )}
 
-                    {/* 1. COGS Chart */}
+                    {/* 1. COGS Chart — before/after line */}
                     <div className="h-64 bg-white border border-stone-200 p-4 rounded-lg">
                         <h3 className="text-sm font-bold mb-2 text-stone-700">
                             Cost of Sales % by Shift
@@ -499,7 +683,53 @@ export default function AuditComponent({ shopId }) {
                         </ResponsiveContainer>
                     </div>
 
-                    {/* 2. Total Sales Chart */}
+                    {/* 2. Cost of Sales by Station — stacked */}
+                    <div className="h-64 bg-white border border-stone-200 p-4 rounded-lg">
+                        <h3 className="text-sm font-bold mb-2 text-stone-700">
+                            Cost of Sales by Station ($) — Bar vs Kitchen
+                        </h3>
+                        <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={chartData} onClick={handleBarClick}>
+                                <CartesianGrid
+                                    strokeDasharray="3 3"
+                                    stroke="#f0ebe1"
+                                />
+                                <XAxis
+                                    dataKey="label"
+                                    tick={{ fontSize: 11 }}
+                                />
+                                <YAxis tick={{ fontSize: 11 }} />
+                                <Tooltip content={<TooltipStation />} />
+                                <Legend wrapperStyle={{ fontSize: 12 }} />
+                                <Bar
+                                    dataKey="stationBarCost"
+                                    name="Bar"
+                                    stackId="station"
+                                    fill={COLORS.bar}
+                                    cursor="pointer"
+                                    onClick={handleBarClick}
+                                />
+                                <Bar
+                                    dataKey="stationKitchenCost"
+                                    name="Kitchen"
+                                    stackId="station"
+                                    fill={COLORS.kitchen}
+                                    cursor="pointer"
+                                    onClick={handleBarClick}
+                                />
+                                <Bar
+                                    dataKey="stationNeitherCost"
+                                    name="Unallocated"
+                                    stackId="station"
+                                    fill={COLORS.neither}
+                                    cursor="pointer"
+                                    onClick={handleBarClick}
+                                />
+                            </BarChart>
+                        </ResponsiveContainer>
+                    </div>
+
+                    {/* 3. Sales Chart */}
                     <div className="h-64 bg-white border border-stone-200 p-4 rounded-lg">
                         <h3 className="text-sm font-bold mb-2 text-stone-700">
                             Sales by Shift ($)
@@ -545,7 +775,7 @@ export default function AuditComponent({ shopId }) {
                         </ResponsiveContainer>
                     </div>
 
-                    {/* 3. Variance Chart */}
+                    {/* 4. Variance Chart */}
                     <div className="h-64 bg-white border border-stone-200 p-4 rounded-lg">
                         <h3 className="text-sm font-bold mb-2 text-stone-700">
                             Variance by Shift ($)
@@ -595,7 +825,7 @@ export default function AuditComponent({ shopId }) {
                         </ResponsiveContainer>
                     </div>
 
-                    {/* Drill-down: staff + itemized variances for the selected shift */}
+                    {/* Drill-down */}
                     {selectedShift && (
                         <div className="bg-white border border-stone-200 rounded-lg overflow-hidden">
                             <div
@@ -637,6 +867,96 @@ export default function AuditComponent({ shopId }) {
                                 </div>
                             </div>
 
+                            {/* Station breakdown for selected shift */}
+                            <div className="px-4 py-3 border-b border-stone-100">
+                                <h4 className="text-xs font-bold text-stone-500 uppercase tracking-wide mb-2">
+                                    Cost of Sales by Station
+                                </h4>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    <div className="rounded-md border border-stone-200 p-3">
+                                        <p className="text-xs text-stone-500">
+                                            Bar
+                                        </p>
+                                        <p
+                                            className="text-base font-bold"
+                                            style={{ color: COLORS.bar }}
+                                        >
+                                            {money(
+                                                Number(
+                                                    selectedShift.itemCostBar ||
+                                                    0,
+                                                ) +
+                                                Number(
+                                                    selectedShift.wasteCostBar ||
+                                                    0,
+                                                ),
+                                            )}
+                                        </p>
+                                        <p className="text-xs text-stone-500 mt-0.5">
+                                            {Number(
+                                                selectedShift.cogsPctBarBefore ||
+                                                0,
+                                            ).toFixed(1)}
+                                            % of shift sales
+                                        </p>
+                                    </div>
+                                    <div className="rounded-md border border-stone-200 p-3">
+                                        <p className="text-xs text-stone-500">
+                                            Kitchen
+                                        </p>
+                                        <p
+                                            className="text-base font-bold"
+                                            style={{ color: COLORS.kitchen }}
+                                        >
+                                            {money(
+                                                Number(
+                                                    selectedShift.itemCostKitchen ||
+                                                    0,
+                                                ) +
+                                                Number(
+                                                    selectedShift.wasteCostKitchen ||
+                                                    0,
+                                                ),
+                                            )}
+                                        </p>
+                                        <p className="text-xs text-stone-500 mt-0.5">
+                                            {Number(
+                                                selectedShift.cogsPctKitchenBefore ||
+                                                0,
+                                            ).toFixed(1)}
+                                            % of shift sales
+                                        </p>
+                                    </div>
+                                    <div className="rounded-md border border-stone-200 p-3">
+                                        <p className="text-xs text-stone-500">
+                                            Unallocated
+                                        </p>
+                                        <p
+                                            className="text-base font-bold"
+                                            style={{ color: COLORS.neither }}
+                                        >
+                                            {money(
+                                                Number(
+                                                    selectedShift.itemCostNeither ||
+                                                    0,
+                                                ) +
+                                                Number(
+                                                    selectedShift.wasteCostNeither ||
+                                                    0,
+                                                ),
+                                            )}
+                                        </p>
+                                        <p className="text-xs text-stone-500 mt-0.5">
+                                            {Number(
+                                                selectedShift.cogsPctNeitherBefore ||
+                                                0,
+                                            ).toFixed(1)}
+                                            % of shift sales
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+
                             {/* Staff on duty */}
                             <div className="px-4 py-3 border-b border-stone-100 flex items-center gap-2 flex-wrap">
                                 <Users size={14} className="text-stone-400" />
@@ -659,7 +979,7 @@ export default function AuditComponent({ shopId }) {
                                 )}
                             </div>
 
-                            {/* Itemized variances */}
+                            {/* Variance table */}
                             <div className="p-4">
                                 <h4 className="text-xs font-bold text-stone-500 uppercase tracking-wide mb-2">
                                     Stock Variances — What's Missing / Excess
@@ -735,8 +1055,8 @@ export default function AuditComponent({ shopId }) {
                                                             >
                                                                 {money(
                                                                     item.unit_cost *
-                                                                        -1 *
-                                                                        item.quantity,
+                                                                    -1 *
+                                                                    item.quantity,
                                                                 )}
                                                             </td>
                                                         </tr>
@@ -757,7 +1077,7 @@ export default function AuditComponent({ shopId }) {
                                                     style={{
                                                         color:
                                                             selectedShift.variance <
-                                                            0
+                                                                0
                                                                 ? COLORS.red
                                                                 : COLORS.forest,
                                                     }}

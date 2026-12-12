@@ -4,16 +4,16 @@ namespace App\Http\Controllers\Sales;
 
 use App\Http\Controllers\Controller;
 use App\Models\Order;
+use App\Models\Product;
 use App\Models\OrderItem;
 use App\Models\Table;
 use App\Models\Shift;
-// Import the services registered as singletons in AppServiceProvider
-use App\Services\UnitDeductionService;
-use App\Services\LiquorDeductionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
+use App\Services\DeductionRouter;
+use App\Services\RecipeDeductionService;
 
 class SyncOrdersController extends Controller
 {
@@ -53,7 +53,6 @@ class SyncOrdersController extends Controller
                 }
                 return response()->json(['message' => 'Orders synced successfully'], 200);
             });
-
         } catch (\Exception $e) {
             // Return 403 for shift mismatches, 500 for other errors
             $status = ($e->getMessage() === 'Shift out of sync. Please re-login.') ? 403 : 500;
@@ -100,7 +99,6 @@ class SyncOrdersController extends Controller
                 }
                 return response()->json(['message' => 'Tables synced successfully'], 200);
             });
-
         } catch (\Exception $e) {
             // Return 403 for shift mismatches, 500 for other errors
             $status = ($e->getMessage() === 'Shift out of sync. Please re-login.') ? 403 : 500;
@@ -146,11 +144,15 @@ class SyncOrdersController extends Controller
                 }
             }
 
-            // Only deduct if valid
-            if ($shouldDeduct && $orderItem->product_id) {
+            // Deduct stock only the first time this item reaches the server. The
+            // same item can arrive again (a retry after a dropped response, a
+            // deferred table uploaded again when it is closed, or the background
+            // sync on another device holding a copy), and that must not take
+            // the stock down a second time.
+            if ($shouldDeduct && $orderItem->product_id && $orderItem->wasRecentlyCreated) {
+                $this->snapshotUnitCost($orderItem);
                 $this->routeDeduction($orderItem, $typeValue);
             }
-
         } catch (\Exception $e) {
             // Keep error logs for production visibility!
             Log::error("Failed to save/deduct item {$attributes['id']}: " . $e->getMessage());
@@ -158,33 +160,34 @@ class SyncOrdersController extends Controller
         }
     }
 
+    private function snapshotUnitCost(OrderItem $item): void
+    {
+        $product = Product::with(['costDetails', 'recipe.ingredients.ingredientProduct.costDetails'])
+            ->find($item->product_id);
+
+        if (!$product) {
+            return;
+        }
+
+        $recipeService = app(RecipeDeductionService::class);
+        $recipeCost = $recipeService->costForProduct($product);
+
+        // Recipe products: cost = recipe sum. Non-recipe: product unit cost
+        // (or cost_price for bottles), exactly as AuditController does today.
+        $unitCost = $recipeCost !== null
+            ? $recipeCost
+            : (float) ($product->costDetails->unit_cost ?? $product->cost_price ?? 0);
+
+        $item->update(['unit_cost_at_sale' => $unitCost]);
+    }
+
     /**
      * Determines which service to use based on sale type and invokes deduction.
      * Laravel's Service Container resolves the required singleton services.
      */
-    private function routeDeduction(
-        OrderItem $item,
-        string $saleType,
-    ): void {
-        $unitService = app(UnitDeductionService::class);
-        $liquorService = app(LiquorDeductionService::class);
-
-        switch (strtolower($saleType)) {
-            case 'unit':
-                $unitService->deduct($item, $saleType);
-                break;
-
-            case 'shot':
-            case 'double':
-            case 'tot':
-            case 'bottle':
-                $liquorService->deduct($item, $saleType);
-                break;
-
-            default:
-                Log::warning("Unknown sale type '{$saleType}' for product ID {$item->product_id}. No stock deduction attempted.");
-                break;
-        }
+    private function routeDeduction(OrderItem $item, string $saleType): void
+    {
+        app(DeductionRouter::class)->route($item, $saleType);
     }
 
 
@@ -197,14 +200,14 @@ class SyncOrdersController extends Controller
             ->first();
 
         // LOGGING: See exactly what the server is comparing
-        \Log::info('Shift Validation Check:', [
+        Log::info('Shift Validation Check:', [
             'request_shift_id' => $requestShiftId,
             'active_shift_id' => $activeShift ? $activeShift->id : 'NULL',
             'shop_id' => $shopId
         ]);
 
         if (!$activeShift || $activeShift->id !== $requestShiftId) {
-            \Log::warning('Shift Validation FAILED:', [
+            Log::warning('Shift Validation FAILED:', [
                 'reason' => !$activeShift ? 'No active shift found' : 'ID mismatch'
             ]);
             throw new \Exception('Shift out of sync. Please re-login.');

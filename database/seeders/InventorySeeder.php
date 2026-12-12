@@ -11,6 +11,7 @@ use App\Models\Unit;
 use App\Models\Stock;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
 
 class InventorySeeder extends Seeder
 {
@@ -25,35 +26,71 @@ class InventorySeeder extends Seeder
 
         $this->command->info("Seeding inventory for shop: {$shop->name}");
 
-        // Load Categories
+        // Categories — categories.json is the intended source of truth, but
+        // ShopSeeder may have already created some of these with random UUIDs.
+        // Resolve by (shop_id, slug) first so we reuse the existing row instead
+        // of colliding on the categories_shop_id_slug_unique index.
         $categoriesJson = File::get(database_path('data/categories.json'));
-        $categories = json_decode($categoriesJson, true);
-        foreach ($categories as $categoryData) {
-            Category::updateOrCreate(['id' => $categoryData['id']], [
-                'shop_id' => $shop->id,
-                'name' => $categoryData['name'],
-                'slug' => $categoryData['slug'],
-            ]);
+        $categoryRows = json_decode($categoriesJson, true);
+
+        foreach ($categoryRows as $cat) {
+            Category::updateOrCreate(
+                ['shop_id' => $shop->id, 'slug' => Str::slug($cat['slug'])],
+                [
+                    'id' => $cat['id'],
+                    'name' => $cat['name'],
+                ]
+            );
         }
 
-        // Load Units
+        // Station classification (category is the source of truth for the
+        // audit COGS split).
+        $stationMap = [
+            'spirits'     => ['is_bar' => true],
+            'beers'       => ['is_bar' => true],
+            'ciders'      => ['is_bar' => true],
+            'soft-drinks' => ['is_bar' => true],
+            'cocktails'   => ['is_bar' => true],
+            'liquors'     => ['is_bar' => true],
+            'wines'       => ['is_bar' => true],
+            'whiskey'     => ['is_bar' => true],
+            'brandy'      => ['is_bar' => true],
+            'shots'       => ['is_bar' => true],
+            'mains'       => ['is_kitchen' => true],
+            'steaks'      => ['is_kitchen' => true],
+            'desserts'    => ['is_kitchen' => true],
+            'groceries'   => ['is_kitchen' => true],
+            'bakery'      => ['is_kitchen' => true],
+            'confectionery' => ['is_kitchen' => true],
+        ];
+        foreach ($stationMap as $slug => $flags) {
+            Category::where('shop_id', $shop->id)
+                ->where('slug', $slug)
+                ->update($flags);
+        }
+
+        // Units — same trap here: ShopSeeder does not create units, so this
+        // one is unaffected today, but key on slug-style identity anyway so
+        // a re-run after someone edits units.json doesn't duplicate.
         $unitsJson = File::get(database_path('data/units.json'));
         $units = json_decode($unitsJson, true);
         foreach ($units as $unitData) {
-            Unit::updateOrCreate(['id' => $unitData['id']], [
-                'name' => $unitData['name'],
-                'conversion_rate' => $unitData['conversion_rate'],
-                'type' => $unitData['type'],
-            ]);
+            Unit::updateOrCreate(
+                ['id' => $unitData['id']],
+                [
+                    'name' => $unitData['name'],
+                    'conversion_rate' => $unitData['conversion_rate'],
+                    'type' => $unitData['type'],
+                ]
+            );
         }
 
-        // Load Products
+        // Products
         $productsJson = File::get(database_path('data/products.json'));
         $products = json_decode($productsJson, true);
 
         $count = 0;
         foreach ($products as $productData) {
-            // Create/Update Product with all required fields from JSON
             $product = Product::updateOrCreate(
                 ['id' => $productData['id']],
                 [
@@ -64,10 +101,10 @@ class InventorySeeder extends Seeder
                     'cost_price' => $productData['cost_price'],
                     'selling_price' => $productData['selling_price'],
                     'is_perishable' => $productData['is_perishable'] ?? false,
+                    'is_sellable' => $productData['is_sellable'] ?? true,
                 ]
             );
 
-            // Calculate Unit Cost and update ProductCost
             $conversionRate = $productData['conversion'] ?? 1;
             $unitCost = $productData['cost_price'] / $conversionRate;
 
@@ -76,7 +113,6 @@ class InventorySeeder extends Seeder
                 ['unit_cost' => $unitCost]
             );
 
-            // Attach/Update Bottle Specs
             if (isset($productData['bottle_specs'])) {
                 Bottle::updateOrCreate(['product_id' => $product->id], [
                     'is_weighable' => $productData['bottle_specs']['is_weighable'],
@@ -87,7 +123,6 @@ class InventorySeeder extends Seeder
                 ]);
             }
 
-            // Ensure Stock Record
             Stock::firstOrCreate(
                 ['product_id' => $product->id],
                 [
@@ -100,7 +135,9 @@ class InventorySeeder extends Seeder
         }
         $this->command->info("{$count} products and their stock levels seeded.");
 
-        // Shot sizes
-        ShotSize::firstOrCreate(['shop_id' => $shop->id, 'size_ml' => 25], ['size_ml' => 25]);
+        ShotSize::firstOrCreate(
+            ['shop_id' => $shop->id, 'size_ml' => 25],
+            ['size_ml' => 25]
+        );
     }
 }

@@ -515,5 +515,69 @@
         "selling_price": 1.7,
         "conversion": 6,
         "is_perishable": true
+    },
+    {
+        "id": "77777777-7777-5000-d000-000000000411",
+        "category_id": "88888888-8888-4000-c000-000000000004",
+        "unit_id": "11111111-1111-4000-a000-000000000003",
+        "name": "Schweppes Lemonade 330ml Can",
+        "cost_price": 4.5,
+        "selling_price": 1.6,
+        "conversion": 6,
+        "is_perishable": true
+    },
+    {
+        "id": "77777777-7777-5000-d000-000000000412",
+        "category_id": "88888888-8888-4000-c000-000000000004",
+        "unit_id": "11111111-1111-4000-a000-000000000003",
+        "name": "Schweppes Ginger Ale 330ml Can",
+        "cost_price": 4.4,
+        "selling_price": 1.5,
+        "conversion": 6,
+        "is_perishable": true
+    },
+    {
+        "id": "77777777-7777-6000-d000-000000000001",
+        "category_id": "88888888-8888-4000-c000-000000000005",
+        "unit_id": "11111111-1111-4000-a000-000000000001",
+        "name": "Beef Steak 250g",
+        "cost_price": 4.50,
+        "selling_price": 0.0,
+        "conversion": 1,
+        "is_perishable": true,
+        "is_sellable": false
+    },
+    {
+        "id": "77777777-7777-6000-d000-000000000002",
+        "category_id": "88888888-8888-4000-c000-000000000005",
+        "unit_id": "11111111-1111-4000-a000-000000000001",
+        "name": "Potatoes 1kg",
+        "cost_price": 1.20,
+        "selling_price": 0.0,
+        "conversion": 1,
+        "is_perishable": true,
+        "is_sellable": false
+    },
+    {
+        "id": "77777777-7777-6000-d000-000000000003",
+        "category_id": "88888888-8888-4000-c000-000000000005",
+        "unit_id": "11111111-1111-4000-a000-000000000001",
+        "name": "Chicken Breast 1kg",
+        "cost_price": 5.00,
+        "selling_price": 0.0,
+        "conversion": 1,
+        "is_perishable": true,
+        "is_sellable": false
+    },
+    {
+        "id": "77777777-7777-6000-d000-000000000004",
+        "category_id": "88888888-8888-4000-c000-000000000005",
+        "unit_id": "11111111-1111-4000-a000-000000000001",
+        "name": "White Rice 1kg",
+        "cost_price": 1.00,
+        "selling_price": 0.0,
+        "conversion": 1,
+        "is_perishable": true,
+        "is_sellable": false
     }
 ]

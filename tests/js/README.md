@@ -23,4 +23,11 @@ What each file covers:
 - `sync/print.test.js`  print jobs, duplicates, failures, vanished printer
 - `sync/signaling.test.js`  HTTP client, CSRF headers, 419 handling
 - `sync/updateTable.test.js` regression test for adding items to an open table
+- `sync/orderNo.test.js` order numbers for kitchen tickets
+- `sync/tableItems.test.js` moving items between open tables, against the real db helpers
 - `ui/devices.test.jsx` provider, panel states and hints, printing through the host
+- `ui/moveItems.test.jsx` the Move Items screen in table management
+- `ui/sync.test.jsx` what is waiting to upload, the sync lock, and the 30 minute background sync
+- `ui/bar.test.jsx` bar slips: the bar device, who triggers a slip (waiter, cashier, bartender, managers on the floor or in the bar), and Fast Sale, Open Table and Update Table end to end
+- `ui/kitchen.test.jsx` kitchen categories, the kitchen device, automatic receipts, the manager
+  setting, and Fast Sale, Open Table, Update Table and Close Table end to end

@@ -26,6 +26,9 @@ export default function CategoryManager({ open, onClose }) {
     const [newName, setNewName] = useState("");
     const [creating, setCreating] = useState(false);
     const [createError, setCreateError] = useState(null);
+    const [newKitchen, setNewKitchen] = useState(false);
+    const [newBar, setNewBar] = useState(false);
+    const [togglingId, setTogglingId] = useState(null);
 
     const [editingId, setEditingId] = useState(null);
     const [editingName, setEditingName] = useState("");
@@ -61,9 +64,13 @@ export default function CategoryManager({ open, onClose }) {
                 id: crypto.randomUUID(),
                 name,
                 slug: slugify(name),
+                is_kitchen: newKitchen,
+                is_bar: newBar,
             });
             await db.categories.put(res.data);
             setNewName("");
+            setNewKitchen(false);
+            setNewBar(false);
             toast.success(`"${res.data.name}" added.`);
         } catch (err) {
             const message =
@@ -110,6 +117,39 @@ export default function CategoryManager({ open, onClose }) {
             setEditError(message);
         } finally {
             setSavingId(null);
+        }
+    };
+
+    // Switch a category's station on or off. Items in a kitchen category print
+    // on the kitchen printer, and items in a bar category print a slip on the
+    // bar printer, when an order is placed. A category can be neither.
+    const STATIONS = {
+        is_kitchen: { label: "Kitchen", on: "now prints in the kitchen", off: "no longer prints in the kitchen" },
+        is_bar: { label: "Bar", on: "now prints a bar slip", off: "no longer prints a bar slip" },
+    };
+
+    const toggleStation = async (cat, field) => {
+        setTogglingId(`${cat.id}:${field}`);
+        setEditError(null);
+        try {
+            const res = await axios.put(
+                route("inventory.categories.update", cat.id),
+                {
+                    name: cat.name,
+                    slug: slugify(cat.name),
+                    [field]: !cat[field],
+                },
+            );
+            await db.categories.put(res.data);
+            toast.success(
+                `"${res.data.name}" ${res.data[field] ? STATIONS[field].on : STATIONS[field].off}.`,
+            );
+        } catch (err) {
+            toast.error(
+                err?.response?.data?.message || "Could not change this category.",
+            );
+        } finally {
+            setTogglingId(null);
         }
     };
 
@@ -178,6 +218,37 @@ export default function CategoryManager({ open, onClose }) {
                             )}
                         </button>
                     </div>
+                    <label className="flex items-start gap-2 mt-2.5 text-xs text-gray-600 cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={newKitchen}
+                            onChange={(e) => setNewKitchen(e.target.checked)}
+                            className="mt-0.5 rounded border-gray-300"
+                        />
+                        <span>
+                            Kitchen category
+                            <span className="block text-gray-400">
+                                Items in it print on the kitchen printer when an
+                                order is placed.
+                            </span>
+                        </span>
+                    </label>
+                    <label className="flex items-start gap-2 mt-2 text-xs text-gray-600 cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={newBar}
+                            onChange={(e) => setNewBar(e.target.checked)}
+                            className="mt-0.5 rounded border-gray-300"
+                        />
+                        <span>
+                            Bar category
+                            <span className="block text-gray-400">
+                                A slip prints at the bar when a waiter rings these
+                                up, so nothing leaves the bar without being on the
+                                bill.
+                            </span>
+                        </span>
+                    </label>
                     {createError && (
                         <p className="text-red-600 text-xs mt-1.5">
                             {createError}
@@ -206,9 +277,34 @@ export default function CategoryManager({ open, onClose }) {
                                         className="flex-1 border border-gray-300 rounded px-2 py-1 text-sm"
                                     />
                                 ) : (
-                                    <span className="text-sm text-gray-800 truncate">
-                                        {cat.name}
-                                    </span>
+                                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                                        <span className="text-sm text-gray-800 truncate">
+                                            {cat.name}
+                                        </span>
+                                        {Object.entries(STATIONS).map(([field, st]) => (
+                                            <button
+                                                key={field}
+                                                type="button"
+                                                onClick={() => toggleStation(cat, field)}
+                                                disabled={togglingId === `${cat.id}:${field}`}
+                                                aria-pressed={!!cat[field]}
+                                                title={
+                                                    cat[field]
+                                                        ? `${st.label} category. Tap to turn off.`
+                                                        : `Tap to make this a ${st.label.toLowerCase()} category.`
+                                                }
+                                                className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold border disabled:opacity-50 ${
+                                                    cat[field]
+                                                        ? field === "is_kitchen"
+                                                            ? "bg-orange-100 text-orange-800 border-orange-200"
+                                                            : "bg-sky-100 text-sky-800 border-sky-200"
+                                                        : "bg-white text-gray-400 border-gray-200 hover:text-gray-600"
+                                                }`}
+                                            >
+                                                {st.label}
+                                            </button>
+                                        ))}
+                                    </div>
                                 )}
 
                                 <div className="flex items-center gap-1 shrink-0">
