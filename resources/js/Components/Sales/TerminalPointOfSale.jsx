@@ -222,7 +222,7 @@ export default function TerminalPointOfSale() {
         "bg-gray-600 text-white";
 
     return (
-        <div className="h-screen flex flex-col bg-slate-950 overflow-hidden font-sans antialiased">
+        <div className="h-full flex flex-col bg-slate-950 overflow-hidden font-sans antialiased">
             {/* Desktop View */}
             <div className="hidden md:flex h-full gap-3 p-3">
                 <div className="w-3/4 flex flex-col p-3 bg-slate-900 rounded-xl shadow-inner">
