@@ -17,6 +17,16 @@
     <link rel="apple-touch-icon" href="/images/apple-touch-icon.png">
     <meta name="theme-color" content="#2e7d32">
 
+    <!-- Theme: apply the saved (or the device's) light/dark choice before first paint -->
+    <script>
+        try {
+            var t = localStorage.getItem('terminal_theme');
+            var dark = t ? t === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+            if (dark) document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+        } catch (e) {}
+    </script>
+
     <!-- Scripts -->
     @routes
     @viteReactRefresh
