@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import StaffLayout from "@/Layouts/StaffLayout";
 import { Head } from "@inertiajs/react";
 import { syncPortfolioToDexie } from "@/Utils/db";
 import AdminDashboard from "./Dashboards/Admin";
@@ -8,6 +9,9 @@ import ShopManagerDashboard from "./Dashboards/ShopManager";
 import ManagerDashboard from "./Dashboards/Manger";
 import CashierDashboard from "./Dashboards/Cashier";
 import { syncUserToDexie } from "@/Utils/db";
+
+// Roles whose dashboard is a till screen inside the staff shell.
+const STAFF_SHELL_ROLES = ["shop_manager", "manager", "cashier", "bartender", "waiter"];
 
 export default function Dashboard({ auth, shopId, shopType, shops, shift }) {
     const [hasAttemptedFetch, setHasAttemptedFetch] = React.useState(false);
@@ -128,6 +132,12 @@ export default function Dashboard({ auth, shopId, shopType, shops, shift }) {
                 );
         }
     };
+
+    // The till screens have no header or top navigation of their own: they use
+    // the staff shell, which gives the whole display to selling.
+    if (STAFF_SHELL_ROLES.includes(userRole)) {
+        return <StaffLayout>{renderContent()}</StaffLayout>;
+    }
 
     return (
         <AuthenticatedLayout

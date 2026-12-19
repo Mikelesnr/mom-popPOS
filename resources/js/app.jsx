@@ -5,8 +5,24 @@ import { createInertiaApp } from "@inertiajs/react";
 import { resolvePageComponent } from "laravel-vite-plugin/inertia-helpers";
 import { createRoot } from "react-dom/client";
 import { Toaster } from "react-hot-toast"; // 👈 import toaster
+import { ThemeProvider, useTheme } from "@/Components/Shell/ThemeProvider";
 
 const appName = import.meta.env.VITE_APP_NAME || "Laravel";
+
+// Messages follow the light / dark theme too.
+function ThemedToaster() {
+    const { theme } = useTheme();
+    return (
+        <Toaster
+            position="top-right"
+            toastOptions={
+                theme === "dark"
+                    ? { style: { background: "#1e293b", color: "#f1f5f9" } }
+                    : undefined
+            }
+        />
+    );
+}
 
 createInertiaApp({
     title: (title) => `${title} - ${appName}`,
@@ -19,10 +35,10 @@ createInertiaApp({
         const root = createRoot(el);
 
         root.render(
-            <>
+            <ThemeProvider>
                 <App {...props} />
-                <Toaster position="top-right" /> {/* 👈 add toaster here */}
-            </>,
+                <ThemedToaster />
+            </ThemeProvider>,
         );
     },
     progress: {

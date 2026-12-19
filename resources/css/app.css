@@ -1,3 +1,76 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* ==========================================================================
+   Theme and app shell
+   ========================================================================== */
+
+/* The staff screens (till, stock, cashup) fill the screen and do not scroll or
+   bounce as a page. Only lists inside them scroll. Set by StaffShell. */
+html.app-locked,
+html.app-locked body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+html.app-locked body {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    touch-action: manipulation; /* no double-tap zoom while tapping fast */
+}
+
+/* Dark theme for screens that have not been restyled yet. Tailwind's own
+   dark: classes are used in the new screens; these rules make the older
+   gray/stone/pastel classes read well on a dark background without editing
+   every file. They only apply when <html> has the "dark" class. */
+.dark {
+    color-scheme: dark;
+}
+.dark .bg-white { background-color: #172033; }
+.dark .bg-gray-50, .dark .bg-stone-50 { background-color: #111a2b; }
+.dark .bg-gray-100, .dark .bg-stone-100 { background-color: #1e293b; }
+.dark .bg-gray-200, .dark .bg-stone-200 { background-color: #273449; }
+.dark .hover\:bg-gray-50:hover, .dark .hover\:bg-stone-50:hover { background-color: #1e293b; }
+.dark .hover\:bg-gray-100:hover, .dark .hover\:bg-stone-100:hover { background-color: #273449; }
+.dark .hover\:bg-gray-200:hover, .dark .hover\:bg-stone-200:hover { background-color: #334155; }
+
+.dark .text-black, .dark .text-gray-950, .dark .text-gray-900, .dark .text-stone-950, .dark .text-stone-900 { color: #f1f5f9; }
+.dark .text-gray-800, .dark .text-gray-700, .dark .text-stone-800, .dark .text-stone-700 { color: #e2e8f0; }
+.dark .text-gray-600, .dark .text-gray-500, .dark .text-stone-600, .dark .text-stone-500 { color: #a8b3c4; }
+.dark .text-gray-400, .dark .text-stone-400 { color: #7b8aa0; }
+
+.dark .border-gray-50, .dark .border-gray-100, .dark .border-gray-200, .dark .border-gray-300,
+.dark .border-stone-100, .dark .border-stone-200, .dark .border-stone-300 { border-color: #2c3a52; }
+.dark .divide-gray-100 > :not([hidden]) ~ :not([hidden]),
+.dark .divide-gray-200 > :not([hidden]) ~ :not([hidden]),
+.dark .divide-stone-100 > :not([hidden]) ~ :not([hidden]) { border-color: #2c3a52; }
+
+/* tinted notices: keep the hue, drop the glare */
+.dark .bg-amber-50, .dark .bg-amber-100 { background-color: rgba(245, 158, 11, 0.16); }
+.dark .bg-emerald-50, .dark .bg-emerald-100, .dark .bg-green-50, .dark .bg-green-100 { background-color: rgba(16, 185, 129, 0.16); }
+.dark .bg-red-50, .dark .bg-red-100, .dark .bg-rose-50, .dark .bg-rose-100 { background-color: rgba(239, 68, 68, 0.16); }
+.dark .bg-sky-50, .dark .bg-sky-100, .dark .bg-blue-50, .dark .bg-blue-100, .dark .bg-indigo-50, .dark .bg-indigo-100 { background-color: rgba(56, 189, 248, 0.16); }
+.dark .bg-orange-50, .dark .bg-orange-100 { background-color: rgba(249, 115, 22, 0.16); }
+.dark .text-amber-900, .dark .text-amber-800, .dark .text-amber-700 { color: #fcd34d; }
+.dark .text-emerald-900, .dark .text-emerald-800, .dark .text-emerald-700, .dark .text-green-800, .dark .text-green-700 { color: #6ee7b7; }
+.dark .text-red-800, .dark .text-red-700, .dark .text-rose-700 { color: #fca5a5; }
+.dark .text-sky-900, .dark .text-sky-800, .dark .text-blue-800, .dark .text-indigo-950, .dark .text-indigo-600 { color: #7dd3fc; }
+.dark .text-orange-800 { color: #fdba74; }
+
+/* form controls */
+.dark input:not([type="checkbox"]):not([type="radio"]),
+.dark select,
+.dark textarea {
+    background-color: #1e293b;
+    color: #f1f5f9;
+    border-color: #2c3a52;
+}
+.dark input::placeholder, .dark textarea::placeholder { color: #7b8aa0; }
+
+/* What is printed is always black on white, whatever the screen theme. */
+@media print {
+    .dark .bg-white { background-color: #fff; }
+    .dark .text-black { color: #000; }
+}

@@ -26,6 +26,8 @@ What each file covers:
 - `sync/orderNo.test.js` order numbers for kitchen tickets
 - `sync/tableItems.test.js` moving items between open tables, against the real db helpers
 - `ui/devices.test.jsx` provider, panel states and hints, printing through the host
+- `ui/theme.test.jsx`, `ui/shell.test.jsx` light/dark theme, the staff shell (floating menu, quick logout, full-screen navigation)
+- `ui/dashboards.test.jsx`, `ui/dashboardPage.test.jsx` the dashboards inside the shell, and which layout each role gets
 - `ui/moveItems.test.jsx` the Move Items screen in table management
 - `ui/sync.test.jsx` what is waiting to upload, the sync lock, and the 30 minute background sync
 - `ui/bar.test.jsx` bar slips: the bar device, who triggers a slip (waiter, cashier, bartender, managers on the floor or in the bar), and Fast Sale, Open Table and Update Table end to end
