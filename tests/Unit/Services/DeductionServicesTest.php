@@ -154,11 +154,42 @@ class DeductionServicesTest extends TestCase
         $this->assertEqualsWithDelta(10.0, (float) $ing->stock->fresh()->quantity_on_hand, 0.001);
     }
 
-    public function test_router_ignores_unknown_sale_types_without_touching_stock(): void
+    public function test_liquor_bottle_deduction_uses_bottle_capacity_and_falls_back_to_25ml_shot_size(): void
+    {
+        $f = $this->fixture();
+        // Remove shop shot size to test 25ml fallback, and attach a 'Single' unit (rate=1)
+        // to ensure bottle->capacity_ml (750ml) takes precedence over unit->conversion_rate.
+        $f['shop']->shotSize()->delete();
+        $whisky = Product::create([
+            'shop_id' => $f['shop']->id,
+            'category_id' => $f['cat']->id,
+            'unit_id' => $f['unit']->id,
+            'name' => 'Whisky',
+            'cost_price' => 30.00,
+            'selling_price' => 3.00,
+        ]);
+        Stock::create(['product_id' => $whisky->id, 'quantity_on_hand' => 40, 'count' => 40]);
+        Bottle::create([
+            'product_id' => $whisky->id,
+            'is_weighable' => true,
+            'capacity_ml' => 750,
+            'tare_weight_g' => 400,
+            'gross_weight_g' => 1150,
+            'bottle_selling_price' => 50.00,
+        ]);
+
+        app(DeductionRouter::class)->route(new OrderItem(['product_id' => $whisky->id, 'quantity' => 1]), 'bottle');
+
+        // 750ml / 25ml fallback = 30 shots deducted => 40 - 30 = 10
+        $this->assertEqualsWithDelta(10.0, (float) $whisky->stock->fresh()->quantity_on_hand, 0.001);
+    }
+
+    public function test_router_ignores_tot_and_unknown_sale_types_without_touching_stock(): void
     {
         $f = $this->fixture();
         $beer = $this->makeProduct($f, 'Beer', 10);
 
+        app(DeductionRouter::class)->route(new OrderItem(['product_id' => $beer->id, 'quantity' => 2]), 'tot');
         app(DeductionRouter::class)->route(new OrderItem(['product_id' => $beer->id, 'quantity' => 2]), 'mystery');
 
         $this->assertEqualsWithDelta(10.0, (float) $beer->stock->fresh()->quantity_on_hand, 0.001);

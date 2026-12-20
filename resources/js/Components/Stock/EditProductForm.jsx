@@ -55,8 +55,9 @@ export default function EditProductForm() {
         },
     });
     // Filter units based on the is_bottle toggle
+    const bottleUnits = units.filter((u) => u.type === "bottle");
     const filteredUnits = data.is_bottle
-        ? units
+        ? (bottleUnits.length > 0 ? bottleUnits : units)
         : units.filter((u) => u.type === "unit");
 
     // Handle selecting a product from the list and populating the form
@@ -65,12 +66,12 @@ export default function EditProductForm() {
         setData({
             id: product.id || "", // Ensure the ID is set in the form data
             name: product.name || "",
-            category_id: product.category_id || "",
-            unit_id: product.unit_id || "",
-            cost_price: product.cost_price || "",
-            selling_price: product.selling_price || "",
+            category_id: product.category_id || activeCategory || "",
+            unit_id: product.unit_id || product.unit?.id || "",
+            cost_price: product.cost_price ?? "",
+            selling_price: product.selling_price ?? "",
             is_perishable: !!product.is_perishable,
-            is_bottle: !!product.is_bottle,
+            is_bottle: product.is_bottle ?? !!product.bottle_specs,
             bottle: {
                 capacity_ml: product.bottle_specs?.capacity_ml || "",
                 tare_weight_g: product.bottle_specs?.tare_weight_g || "",
@@ -207,8 +208,12 @@ export default function EditProductForm() {
                         type="checkbox"
                         checked={data.is_bottle}
                         onChange={(e) => {
-                            setData("is_bottle", e.target.checked);
-                            if (isBottle) setIsBottle(e.target.checked); // Adjust based on your local state usage
+                            const checked = e.target.checked;
+                            setData((prev) => ({
+                                ...prev,
+                                is_bottle: checked,
+                                unit_id: "",
+                            }));
                         }}
                         className="w-5 h-5 text-blue-600 cursor-pointer"
                     />

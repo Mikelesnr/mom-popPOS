@@ -33,7 +33,6 @@ class DeductionRouter
 
             case 'shot':
             case 'double':
-            case 'tot':
             case 'bottle':
                 $this->liquorService->deduct($item, $saleType);
                 break;

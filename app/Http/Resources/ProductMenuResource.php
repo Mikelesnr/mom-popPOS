@@ -14,10 +14,14 @@ class ProductMenuResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'category_id' => $this->category_id,
+            'unit_id' => $this->unit_id,
             'name' => $this->name,
             'cost_price' => $this->cost_price,
             'selling_price' => $this->selling_price,
             'is_perishable' => $this->is_perishable,
+            'is_sellable' => (bool) $this->is_sellable,
+            'is_bottle' => $this->bottle !== null,
             'unit' => [
                 'id' => $this->unit?->id,
                 'name' => $this->unit?->name,
