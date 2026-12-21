@@ -7,6 +7,7 @@
         "cost_price": 0.0,
         "is_bar": true,
         "is_kitchen": false,
+        "is_active": true,
         "ingredients": [
             {
                 "product_name": "Cîroc Vodka 750ml",
@@ -26,6 +27,7 @@
         "cost_price": 0.0,
         "is_bar": true,
         "is_kitchen": false,
+        "is_active": true,
         "ingredients": [
             {
                 "product_name": "Tanqueray No. TEN 700ml",
@@ -45,6 +47,7 @@
         "cost_price": 0.0,
         "is_bar": true,
         "is_kitchen": false,
+        "is_active": true,
         "ingredients": [
             {
                 "product_name": "Jack Daniel's Single Barrel 700ml",
@@ -64,6 +67,7 @@
         "cost_price": 0.0,
         "is_bar": true,
         "is_kitchen": false,
+        "is_active": true,
         "ingredients": [
             {
                 "product_name": "Grey Goose Vodka 1L",
@@ -76,6 +80,46 @@
         ]
     },
     {
+        "key": "cocktail_gin_lemonade",
+        "product_name": "Gin & Lemonade",
+        "category_slug": "cocktails",
+        "selling_price": 6.0,
+        "cost_price": 0.0,
+        "is_bar": true,
+        "is_kitchen": false,
+        "is_active": true,
+        "ingredients": [
+            {
+                "product_name": "Bombay Sapphire Premier Cru 700ml",
+                "quantity": 1.0
+            },
+            {
+                "product_name": "Schweppes Lemonade 330ml Can",
+                "quantity": 1.0
+            }
+        ]
+    },
+    {
+        "key": "cocktail_whiskey_ginger_ale",
+        "product_name": "Whiskey & Ginger Ale",
+        "category_slug": "cocktails",
+        "selling_price": 7.0,
+        "cost_price": 0.0,
+        "is_bar": true,
+        "is_kitchen": false,
+        "is_active": true,
+        "ingredients": [
+            {
+                "product_name": "Jack Daniel's Single Barrel 700ml",
+                "quantity": 1.0
+            },
+            {
+                "product_name": "Schweppes Ginger Ale 330ml Can",
+                "quantity": 1.0
+            }
+        ]
+    },
+    {
         "key": "dish_steak_and_chips",
         "product_name": "Steak & Chips",
         "category_slug": "mains",
@@ -83,9 +127,10 @@
         "cost_price": 0.0,
         "is_bar": false,
         "is_kitchen": true,
+        "is_active": true,
         "ingredients": [
             {
-                "product_name": "Beef Steak 250g",
+                "product_name": "Tbone Steak 250g",
                 "quantity": 1.0
             },
             {
@@ -102,6 +147,7 @@
         "cost_price": 0.0,
         "is_bar": false,
         "is_kitchen": true,
+        "is_active": true,
         "ingredients": [
             {
                 "product_name": "Chicken Breast 1kg",
@@ -110,6 +156,46 @@
             {
                 "product_name": "White Rice 1kg",
                 "quantity": 0.15
+            }
+        ]
+    },
+    {
+        "key": "dish_sirloin_and_rice",
+        "product_name": "Sirloin & Rice",
+        "category_slug": "mains",
+        "selling_price": 12.0,
+        "cost_price": 0.0,
+        "is_bar": false,
+        "is_kitchen": true,
+        "is_active": true,
+        "ingredients": [
+            {
+                "product_name": "Seloine Steak 250g",
+                "quantity": 1.0
+            },
+            {
+                "product_name": "White Rice 1kg",
+                "quantity": 0.15
+            }
+        ]
+    },
+    {
+        "key": "dish_grilled_chicken_and_chips",
+        "product_name": "Grilled Chicken & Chips",
+        "category_slug": "mains",
+        "selling_price": 10.5,
+        "cost_price": 0.0,
+        "is_bar": false,
+        "is_kitchen": true,
+        "is_active": true,
+        "ingredients": [
+            {
+                "product_name": "Chicken Breast 1kg",
+                "quantity": 0.25
+            },
+            {
+                "product_name": "Potatoes 1kg",
+                "quantity": 0.3
             }
         ]
     }

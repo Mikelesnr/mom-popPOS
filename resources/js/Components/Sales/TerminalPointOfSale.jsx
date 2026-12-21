@@ -35,6 +35,39 @@ export default function TerminalPointOfSale() {
     const printRef = useRef(null);
     const [printTarget, setPrintTarget] = useState(null);
 
+    // Reactive immediate terminal_theme state
+    const [terminalTheme, setTerminalTheme] = useState(() => {
+        return localStorage.getItem("terminal_theme") || "dark";
+    });
+
+    // Watch for theme changes instantly via custom events, storage events, and short polling
+    useEffect(() => {
+        const updateTheme = () => {
+            const currentTheme = localStorage.getItem("terminal_theme") || "dark";
+            setTerminalTheme(currentTheme);
+        };
+
+        // 1. Listen for custom event dispatched when theme is changed in settings
+        window.addEventListener("terminal-theme-changed", updateTheme);
+        window.addEventListener("themeChange", updateTheme);
+        window.addEventListener("storage", updateTheme);
+
+        // 2. Poll every 300ms to catch any silent direct localStorage edits instantly
+        const interval = setInterval(() => {
+            const currentTheme = localStorage.getItem("terminal_theme") || "dark";
+            if (currentTheme !== terminalTheme) {
+                setTerminalTheme(currentTheme);
+            }
+        }, 300);
+
+        return () => {
+            window.removeEventListener("terminal-theme-changed", updateTheme);
+            window.removeEventListener("themeChange", updateTheme);
+            window.removeEventListener("storage", updateTheme);
+            clearInterval(interval);
+        };
+    }, [terminalTheme]);
+
     const printReceipt = useReactToPrint({
         contentRef: printRef,
         documentTitle: "Ticket Receipt",
@@ -58,8 +91,6 @@ export default function TerminalPointOfSale() {
         0,
     );
 
-    // If a bill printer on another device is selected (Shop devices panel),
-    // send the bill there. Returns false to fall through to local printing.
     const { printBill, isKitchenCategory, isBarCategory } = useDeviceSync();
     const printBillRemote = () =>
         printBill({
@@ -129,10 +160,9 @@ export default function TerminalPointOfSale() {
 
     const performFullSync = async () => {
         setIsSyncing(true);
-        toast.dismiss(); // Clean slate for the new sync attempt[cite: 1]
+        toast.dismiss();
 
         try {
-            // One sync at a time: the background sync uses the same lock.
             await withSyncLock(async () => {
                 await syncOrdersToServer();
                 await syncTablesToServer();
@@ -143,7 +173,6 @@ export default function TerminalPointOfSale() {
             toast.success("Sync complete!");
         } catch (err) {
             console.error("Sync failed:", err);
-            // This captures the specific message thrown by any of the above functions[cite: 1]
             toast.error(err.message);
         } finally {
             setIsSyncing(false);
@@ -171,14 +200,10 @@ export default function TerminalPointOfSale() {
     }, [shopId, activeCategory]);
 
     const addToCart = (product, metadata, quantity = 1) => {
-        // Items from a kitchen category are also sent to the kitchen printer
-        // when the order is placed. Everything stays on the normal bill.
         const owner = categories.find((c) =>
             c.products?.some((p) => p.id === product.id),
         );
         const isKitchenItem = isKitchenCategory(owner);
-        // Bar items also print a slip on the bar device (unless the person
-        // ringing them up is working in the bar).
         const isBarItem = isBarCategory(owner);
 
         setCart((currentCart) => {
@@ -187,10 +212,10 @@ export default function TerminalPointOfSale() {
             const price =
                 metadata.type === "bottle"
                     ? product.bottle_specs?.bottle_selling_price ||
-                      product.selling_price
+                    product.selling_price
                     : metadata.type === "double"
-                      ? product.selling_price * 2
-                      : product.selling_price;
+                        ? product.selling_price * 2
+                        : product.selling_price;
             return [
                 ...currentCart,
                 {
@@ -221,11 +246,33 @@ export default function TerminalPointOfSale() {
         colorPalette[activeCategoryIndex % colorPalette.length] ||
         "bg-gray-600 text-white";
 
+    // Theme maps for outer container
+    const outerBgMap = {
+        light: "bg-slate-100 text-slate-900",
+        terminal: "bg-black text-green-400 font-mono",
+        retro: "bg-amber-50 text-amber-950",
+        emerald: "bg-emerald-950 text-emerald-50",
+        indigo: "bg-indigo-950 text-indigo-50",
+        dark: "bg-slate-950 text-slate-100",
+    };
+    const outerThemeClass = outerBgMap[terminalTheme] || "bg-slate-950 text-slate-100";
+
+    // Theme maps for product container card
+    const innerBgMap = {
+        light: "bg-white border border-slate-200 shadow-sm",
+        terminal: "bg-zinc-950 border border-green-900/60",
+        retro: "bg-orange-50/80 border border-amber-200",
+        emerald: "bg-emerald-900/80 border border-emerald-800/60",
+        indigo: "bg-indigo-900/80 border border-indigo-800/60",
+        dark: "bg-slate-900 border border-slate-800/60 shadow-inner",
+    };
+    const innerThemeClass = innerBgMap[terminalTheme] || "bg-slate-900 shadow-inner";
+
     return (
-        <div className="h-full flex flex-col bg-slate-950 overflow-hidden font-sans antialiased">
+        <div className={`h-full flex flex-col overflow-hidden font-sans antialiased transition-colors duration-200 ${outerThemeClass}`}>
             {/* Desktop View */}
             <div className="hidden md:flex h-full gap-3 p-3">
-                <div className="w-3/4 flex flex-col p-3 bg-slate-900 rounded-xl shadow-inner">
+                <div className={`w-3/4 flex flex-col p-3 rounded-xl transition-colors duration-200 ${innerThemeClass}`}>
                     <SearchAndTabs
                         categories={categories}
                         activeCategory={activeCategory}
@@ -239,10 +286,11 @@ export default function TerminalPointOfSale() {
                         shotSizes={shotSizes}
                         addToCart={addToCart}
                         activeColorClass={activeColorClass}
+                        terminalTheme={terminalTheme}
                     />
                 </div>
-                <div className="w-1/4 flex flex-col gap-3">
-                    <div className="flex-1 overflow-hidden rounded-xl shadow-lg bg-white">
+                <div className="w-1/4 flex flex-col gap-3 h-full">
+                    <div className="flex-1 overflow-hidden rounded-xl shadow-lg bg-white text-slate-900">
                         <TicketCart
                             cart={cart}
                             setCart={setCart}
@@ -251,12 +299,11 @@ export default function TerminalPointOfSale() {
                             setActiveTable={setActiveTable}
                             onPrint={() => {
                                 if (printBillRemote()) return;
-                                // Prepare metadata for the receipt
                                 const printMetadata = {
                                     date: new Date().toLocaleDateString(),
                                     staffName: auth.user.name,
                                     customerName:
-                                        activeTable?.customer_name || "Walk-in", // Include customer if a table is active
+                                        activeTable?.customer_name || "Walk-in",
                                 };
 
                                 setPrintTarget(
@@ -273,7 +320,7 @@ export default function TerminalPointOfSale() {
                     </div>
                     <button
                         onClick={() => setShowTables(true)}
-                        className="w-full bg-amber-500 py-3 rounded-xl font-bold"
+                        className="w-full bg-amber-500 hover:bg-amber-600 text-slate-950 py-3 rounded-xl font-bold transition-colors duration-200 shrink-0"
                     >
                         View My Open Tables
                     </button>
@@ -287,7 +334,7 @@ export default function TerminalPointOfSale() {
             >
                 <div className="flex-1 overflow-hidden">
                     {activeView === "products" ? (
-                        <div className="h-full overflow-y-auto p-2 bg-slate-900">
+                        <div className={`h-full overflow-y-auto p-2 transition-colors duration-200 ${innerThemeClass}`}>
                             <SearchAndTabs
                                 categories={categories}
                                 activeCategory={activeCategory}
@@ -301,44 +348,47 @@ export default function TerminalPointOfSale() {
                                 shotSizes={shotSizes}
                                 addToCart={addToCart}
                                 activeColorClass={activeColorClass}
+                                terminalTheme={terminalTheme}
                             />
                         </div>
                     ) : (
-                        <div className="h-full overflow-y-auto p-2 bg-white">
-                            <TicketCart
-                                cart={cart}
-                                setCart={setCart}
-                                auth={auth}
-                                activeTable={activeTable}
-                                setActiveTable={setActiveTable}
-                                onPrint={() => {
-                                    if (printBillRemote()) return;
-                                    // Prepare metadata for the receipt
-                                    const printMetadata = {
-                                        date: new Date().toLocaleDateString(),
-                                        staffName: auth.user.name,
-                                        customerName:
-                                            activeTable?.customer_name ||
-                                            "Walk-in", // Include customer if a table is active
-                                    };
+                        /* Wrapped in flex container with padding bottom so it rolls cleanly and never overlaps shell */
+                        <div className="h-full overflow-y-auto p-2 bg-white text-slate-900 flex flex-col gap-3 pb-8">
+                            <div className="flex-1 min-h-[350px]">
+                                <TicketCart
+                                    cart={cart}
+                                    setCart={setCart}
+                                    auth={auth}
+                                    activeTable={activeTable}
+                                    setActiveTable={setActiveTable}
+                                    onPrint={() => {
+                                        if (printBillRemote()) return;
+                                        const printMetadata = {
+                                            date: new Date().toLocaleDateString(),
+                                            staffName: auth.user.name,
+                                            customerName:
+                                                activeTable?.customer_name ||
+                                                "Walk-in",
+                                        };
 
-                                    setPrintTarget(
-                                        activeTable
-                                            ? {
-                                                  type: "table",
-                                                  ...printMetadata,
-                                              }
-                                            : {
-                                                  type: "cart",
-                                                  ...printMetadata,
-                                              },
-                                    );
+                                        setPrintTarget(
+                                            activeTable
+                                                ? {
+                                                    type: "table",
+                                                    ...printMetadata,
+                                                }
+                                                : {
+                                                    type: "cart",
+                                                    ...printMetadata,
+                                                },
+                                        );
 
-                                    setTimeout(() => {
-                                        if (printRef.current) printReceipt();
-                                    }, 100);
-                                }}
-                            />
+                                        setTimeout(() => {
+                                            if (printRef.current) printReceipt();
+                                        }, 100);
+                                    }}
+                                />
+                            </div>
 
                             {/* Hidden Print Container */}
                             <div className="fixed -left-[9999px] top-0">
@@ -357,7 +407,7 @@ export default function TerminalPointOfSale() {
                                                 printTarget.type === "table"
                                                     ? activeTable?.name
                                                     : null
-                                            } // Only shows for tables
+                                            }
                                             items={cart}
                                             totals={{ total: cartTotal }}
                                         />
@@ -367,7 +417,7 @@ export default function TerminalPointOfSale() {
 
                             <button
                                 onClick={() => setShowTables(true)}
-                                className="w-full bg-amber-500 py-4 mt-2 rounded-xl font-bold"
+                                className="w-full bg-amber-500 hover:bg-amber-600 text-slate-950 py-4 rounded-xl font-bold transition-colors duration-200 shrink-0"
                             >
                                 View Open Tables
                             </button>

@@ -44,7 +44,7 @@ export default function AddStockRow({ product, isLocked, onStockQueued }) {
                     <span className="font-bold text-blue-700 tabular-nums">
                         {currentTotalAvailable.toLocaleString("en-US", {
                             minimumFractionDigits: 0,
-                            maximumFractionDigits: 0,
+                            maximumFractionDigits: 3,
                         })}
                     </span>
                     <span className="text-blue-800">{qohSuffix}</span>

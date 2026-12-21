@@ -24,7 +24,8 @@ class Product extends Model
         'name',
         'cost_price',
         'selling_price',
-        'is_perishable'
+        'is_perishable',
+        'is_sellable',
     ];
 
     /**
@@ -38,6 +39,7 @@ class Product extends Model
             'cost_price' => 'decimal:2',
             'selling_price' => 'decimal:2',
             'is_perishable' => 'boolean',
+            'is_sellable' => 'boolean',
         ];
     }
 

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Sales;
 
+use App\Enums\InventoryItemType;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\Product;
@@ -25,7 +26,13 @@ class SyncOrdersController extends Controller
         $request->validate(['orders' => 'required|array']);
 
         try {
-            $this->validateShift($request->orders[0]['shift_id']);
+            if (empty($request->orders)) {
+                return response()->json(['message' => 'Orders synced successfully'], 200);
+            }
+
+            foreach ($request->orders as $orderData) {
+                $this->validateShift((string) ($orderData['shift_id'] ?? ''));
+            }
 
             return DB::transaction(function () use ($request) {
                 foreach ($request->orders as $orderData) {
@@ -70,7 +77,13 @@ class SyncOrdersController extends Controller
         $request->validate(['tables' => 'required|array']);
 
         try {
-            $this->validateShift($request->tables[0]['shift_id']);
+            if (empty($request->tables)) {
+                return response()->json(['message' => 'Tables synced successfully'], 200);
+            }
+
+            foreach ($request->tables as $tableData) {
+                $this->validateShift((string) ($tableData['shift_id'] ?? ''));
+            }
 
             return DB::transaction(function () use ($request) {
                 foreach ($request->tables as $tableData) {
@@ -110,7 +123,7 @@ class SyncOrdersController extends Controller
     /**
      * Persists a single order/table item and routes stock deduction.
      */
-    protected function persistOrderItem($parentId, $parentType, array $itemData): void
+    protected function persistOrderItem(int|string $parentId, string $parentType, array $itemData): void
     {
         // 1. Extract Metadata Type from payload
         $rawMetadata = $itemData['metadata'] ?? [];
@@ -172,11 +185,15 @@ class SyncOrdersController extends Controller
         $recipeService = app(RecipeDeductionService::class);
         $recipeCost = $recipeService->costForProduct($product);
 
-        // Recipe products: cost = recipe sum. Non-recipe: product unit cost
-        // (or cost_price for bottles), exactly as AuditController does today.
-        $unitCost = $recipeCost !== null
-            ? $recipeCost
-            : (float) ($product->costDetails->unit_cost ?? $product->cost_price ?? 0);
+        // Recipe products: cost = recipe sum. Non-recipe: full bottle sales
+        // snapshot bottle cost_price, while units/shots snapshot unit_cost.
+        if ($recipeCost !== null) {
+            $unitCost = $recipeCost;
+        } elseif ($item->metadata === InventoryItemType::BOTTLE) {
+            $unitCost = (float) ($product->cost_price ?? $product->costDetails->unit_cost ?? 0);
+        } else {
+            $unitCost = (float) ($product->costDetails->unit_cost ?? $product->cost_price ?? 0);
+        }
 
         $item->update(['unit_cost_at_sale' => $unitCost]);
     }

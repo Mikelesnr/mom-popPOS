@@ -12,6 +12,7 @@ export default defineConfig({
         globals: true,
         environment: "node",
         include: ["tests/js/sync/**/*.test.js", "tests/js/unit/**/*.test.js"],
+        fileParallelism: false,
         testTimeout: 30000,
     },
 });

@@ -235,4 +235,72 @@ class SyncOrdersTest extends TestCase
         $this->assertDatabaseHas('tables', ['id' => $closedTableId, 'payment_method' => 'ecocash', 'status' => 'closed']);
         $this->assertDatabaseHas('tables', ['id' => $voidTableId, 'status' => 'void']);
     }
+
+    public function test_sync_orders_deducts_shot_double_and_bottle_and_snapshots_bottle_cost(): void
+    {
+        $f = $this->fixture();
+        $gin = $this->product($f, 'Tanqueray', 60, 1.00, bottle: true);
+        // Set full bottle cost_price to 30.00 while shot unit_cost is 1.00
+        $gin->update(['cost_price' => 30.00]);
+
+        $shotItemId = (string) Str::uuid();
+        $doubleItemId = (string) Str::uuid();
+        $bottleItemId = (string) Str::uuid();
+
+        $this->actingAs($f['cashier'])
+            ->postJson('/sales/sync-orders', [
+                'orders' => [[
+                    'id' => (string) Str::uuid(),
+                    'shift_id' => $f['shift']->id,
+                    'user_id' => $f['cashier']->id,
+                    'total_amount' => 60.00,
+                    'payment_method' => 'cash',
+                    'status' => 'paid',
+                    'created_at' => now()->toISOString(),
+                    'items' => [
+                        [
+                            'id' => $shotItemId,
+                            'product_id' => $gin->id,
+                            'name' => 'Tanqueray',
+                            'quantity' => 2, // 2 shots
+                            'unit_price' => 3.00,
+                            'subtotal' => 6.00,
+                            'metadata' => ['type' => 'shot'],
+                        ],
+                        [
+                            'id' => $doubleItemId,
+                            'product_id' => $gin->id,
+                            'name' => 'Tanqueray',
+                            'quantity' => 1, // 2 shots
+                            'unit_price' => 6.00,
+                            'subtotal' => 6.00,
+                            'metadata' => ['type' => 'double'],
+                        ],
+                        [
+                            'id' => $bottleItemId,
+                            'product_id' => $gin->id,
+                            'name' => 'Tanqueray',
+                            'quantity' => 1, // 750ml / 25ml = 30 shots
+                            'unit_price' => 45.00,
+                            'subtotal' => 45.00,
+                            'metadata' => ['type' => 'bottle'],
+                        ],
+                    ],
+                ]],
+            ])
+            ->assertOk();
+
+        // 60 - 2 - 2 - 30 = 26 shots remaining
+        $this->assertEqualsWithDelta(26.0, (float) $gin->stock->fresh()->quantity_on_hand, 0.001);
+        $this->assertEqualsWithDelta(1.00, (float) OrderItem::findOrFail($shotItemId)->unit_cost_at_sale, 0.001);
+        $this->assertEqualsWithDelta(30.00, (float) OrderItem::findOrFail($bottleItemId)->unit_cost_at_sale, 0.001);
+    }
+
+    public function test_sync_orders_and_tables_reject_empty_arrays_with_422(): void
+    {
+        $f = $this->fixture();
+
+        $this->actingAs($f['cashier'])->postJson('/sales/sync-orders', ['orders' => []])->assertStatus(422);
+        $this->actingAs($f['cashier'])->postJson('/sales/sync-tables', ['tables' => []])->assertStatus(422);
+    }
 }
