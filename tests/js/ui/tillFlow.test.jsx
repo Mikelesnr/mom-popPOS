@@ -119,6 +119,22 @@ describe("which layout a device gets", () => {
         expect(screen.queryByText("View My Open Tables")).toBeNull();
     });
 
+    it("on a phone (<768px), Qty resets to 1 after adding one product so the next item is not multiplied", async () => {
+        sized(390, 844);
+        till();
+        await screen.findByText("Castle Lager");
+        fireEvent.click(screen.getByLabelText(/Quantity 1\. Tap to set how many/));
+        fireEvent.click(screen.getByText("5", { selector: "button, [role=button]" }));
+        fireEvent.click(screen.getByText("OK"));
+        await waitFor(() => expect(screen.getByLabelText(/Quantity 5\./)).toBeTruthy());
+
+        fireEvent.click(screen.getByText("Castle Lager"));
+        await waitFor(() => expect(screen.getByLabelText(/Quantity 1\./)).toBeTruthy());
+
+        fireEvent.click(screen.getByText("Loaded Chips"));
+        await waitFor(() => expect(screen.getByText(/6 items/)).toBeTruthy());
+    });
+
     it("a phone turned sideways still gets the phone layout, not side by side", async () => {
         sized(844, 390);
         till();

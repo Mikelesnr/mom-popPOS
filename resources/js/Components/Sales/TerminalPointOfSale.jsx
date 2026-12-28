@@ -155,7 +155,7 @@ export default function TerminalPointOfSale() {
         }));
         setCart(cartItems);
         setActiveTable(table);
-        setActiveView("cart");
+        setTicketOpen(true);
     };
 
     const performFullSync = async () => {
@@ -234,7 +234,7 @@ export default function TerminalPointOfSale() {
                 },
             ];
         });
-        if (window.innerWidth < 768) setActiveView("cart");
+        setPendingQty(1);
     };
 
     const activeCategoryData = categories.find((c) => c.id === activeCategory);
