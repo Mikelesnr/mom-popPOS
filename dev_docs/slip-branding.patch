@@ -1,0 +1,259 @@
+diff --git a/resources/js/Components/Devices/DeviceSyncProvider.jsx b/resources/js/Components/Devices/DeviceSyncProvider.jsx
+index 89cb1d2..a32b2e6 100644
+--- a/resources/js/Components/Devices/DeviceSyncProvider.jsx
++++ b/resources/js/Components/Devices/DeviceSyncProvider.jsx
+@@ -33,6 +33,7 @@ const NO_SETTINGS = {
+ // What components get when there is no shop (owners, admins) or no provider.
+ const INERT = {
+     enabled: false,
++    shopName: "",
+     peers: [],
+     printers: [],
+     routes: { bill: "" },
+@@ -187,7 +188,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
+         (props) => ({
+             template: "bill",
+             title: props.title || "Bill",
+-            props: { shopName: shopName || "Mom&Pop POS", ...props },
++            props: { shopName: shopName || "", ...props },
+         }),
+         [shopName],
+     );
+@@ -284,7 +285,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
+                 template: "kitchen",
+                 title: `Kitchen ${tableName || (orderNo ? `order ${orderNo}` : "")}`.trim(),
+                 props: {
+-                    shopName: shopName || "Mom&Pop POS",
++                    shopName: shopName || "",
+                     tableName: tableName || null,
+                     orderNo: orderNo ?? null,
+                     staff: userName,
+@@ -358,7 +359,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
+                 template: "bar",
+                 title: `Bar ${tableName || (orderNo ? `order ${orderNo}` : "")}`.trim(),
+                 props: {
+-                    shopName: shopName || "Mom&Pop POS",
++                    shopName: shopName || "",
+                     tableName: tableName || null,
+                     orderNo: orderNo ?? null,
+                     staff: userName,
+@@ -436,6 +437,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
+     const value = useMemo(
+         () => ({
+             enabled: true,
++            shopName,
+             deviceId: snap.deviceId,
+             deviceName: snap.name,
+             canPrint: snap.canPrint,
+diff --git a/resources/js/Components/Sales/BillTemplate.jsx b/resources/js/Components/Sales/BillTemplate.jsx
+index 9befce8..9212f05 100644
+--- a/resources/js/Components/Sales/BillTemplate.jsx
++++ b/resources/js/Components/Sales/BillTemplate.jsx
+@@ -1,4 +1,4 @@
+-import RecieptLogo from "../RecieptLogo";
++import { SlipHeader, SlipFooter } from "../Shared/SlipParts";
+ 
+ const money = (value) => `$${Number(value || 0).toFixed(2)}`;
+ 
+@@ -12,9 +12,7 @@ export const BillTemplate = ({
+     totals,
+ }) => (
+     <div className="receipt-print p-8 max-w-sm mx-auto bg-white text-black font-mono text-sm border border-black">
+-        <h1 className="text-center font-bold text-xl uppercase mb-2">
+-            {shopName}
+-        </h1>
++        <SlipHeader shopName={shopName} />
+         <h2 className="text-center font-bold text-lg mb-4">{title}</h2>
+ 
+         <div className="space-y-1 mb-4">
+@@ -48,9 +46,6 @@ export const BillTemplate = ({
+             ))}
+         </div>
+ 
+-        {/* Footer: Dynamic Logo */}
+-        <div className="mt-8 flex justify-center">
+-            <RecieptLogo className="h-12 w-12 text-black" />
+-        </div>
++        <SlipFooter />
+     </div>
+ );
+diff --git a/resources/js/Components/Sales/KitchenTicket.jsx b/resources/js/Components/Sales/KitchenTicket.jsx
+index 7b36a40..320021a 100644
+--- a/resources/js/Components/Sales/KitchenTicket.jsx
++++ b/resources/js/Components/Sales/KitchenTicket.jsx
+@@ -1,3 +1,5 @@
++import { SlipHeader, SlipFooter } from "../Shared/SlipParts";
++
+ // Kitchen and bar ticket: big, no prices, easy to read from a distance.
+ // Shows who rang it up and which table or order it is for. The same layout is
+ // used for both stations; `station` is the name printed at the top.
+@@ -18,9 +20,7 @@ export const KitchenTicket = ({
+ 
+     return (
+         <div className="receipt-print p-6 max-w-sm mx-auto bg-white text-black font-mono">
+-            <p className="text-center text-xs uppercase tracking-widest">
+-                {shopName}
+-            </p>
++            <SlipHeader shopName={shopName} className="text-sm tracking-widest mb-1" />
+             <p className="text-center text-sm font-black tracking-widest mt-1">
+                 {station}
+             </p>
+@@ -54,6 +54,8 @@ export const KitchenTicket = ({
+             </div>
+ 
+             <hr className="my-3 border-black" />
++
++            <SlipFooter />
+         </div>
+     );
+ };
+diff --git a/resources/js/Components/Sales/TerminalPointOfSale.jsx b/resources/js/Components/Sales/TerminalPointOfSale.jsx
+index d71c302..888738f 100644
+--- a/resources/js/Components/Sales/TerminalPointOfSale.jsx
++++ b/resources/js/Components/Sales/TerminalPointOfSale.jsx
+@@ -91,7 +91,7 @@ export default function TerminalPointOfSale() {
+         0,
+     );
+ 
+-    const { printBill, isKitchenCategory, isBarCategory } = useDeviceSync();
++    const { printBill, isKitchenCategory, isBarCategory, shopName } = useDeviceSync();
+     const printBillRemote = () =>
+         printBill({
+             title: activeTable ? "Table Bill" : "Receipt",
+@@ -395,7 +395,7 @@ export default function TerminalPointOfSale() {
+                                 <div ref={printRef}>
+                                     {printTarget && (
+                                         <BillTemplate
+-                                            shopName="My Shop"
++                                            shopName={shopName}
+                                             title={
+                                                 printTarget.type === "table"
+                                                     ? "Table Bill"
+diff --git a/resources/js/Components/Shared/ReceiptTemplate.jsx b/resources/js/Components/Shared/ReceiptTemplate.jsx
+index 3658705..7d5832a 100644
+--- a/resources/js/Components/Shared/ReceiptTemplate.jsx
++++ b/resources/js/Components/Shared/ReceiptTemplate.jsx
+@@ -1,4 +1,4 @@
+-import RecieptLogo from "../RecieptLogo";
++import { SlipHeader, SlipFooter } from "./SlipParts";
+ 
+ const money = (value) => `$${Number(value || 0).toFixed(2)}`;
+ 
+@@ -12,9 +12,7 @@ export const ReceiptTemplate = ({
+     deferredTables = [],
+ }) => (
+     <div className="receipt-print p-8 max-w-sm mx-auto bg-white text-black font-mono text-sm border border-black">
+-        <h1 className="text-center font-bold text-xl uppercase mb-2">
+-            {shopName}
+-        </h1>
++        <SlipHeader shopName={shopName} />
+         <h2 className="text-center font-bold text-lg mb-4">{title}</h2>
+ 
+         <p>Date: {date}</p>
+@@ -54,9 +52,6 @@ export const ReceiptTemplate = ({
+             </>
+         )}
+ 
+-        {/* Footer: Dynamic Logo */}
+-        <div className="mt-8 flex justify-center">
+-            <RecieptLogo className="h-12 w-12 text-black" />
+-        </div>
++        <SlipFooter />
+     </div>
+ );
+diff --git a/resources/js/Components/Shared/SlipParts.jsx b/resources/js/Components/Shared/SlipParts.jsx
+new file mode 100644
+index 0000000..9a1a228
+--- /dev/null
++++ b/resources/js/Components/Shared/SlipParts.jsx
+@@ -0,0 +1,28 @@
++// Shared top and bottom of every printed slip (bill, receipt, cashup, kitchen and
++// bar tickets), so they all look the same.
++//
++//  - The shop's own name goes at the top. If the device has not learned the name
++//    yet, nothing is printed there rather than the brand name.
++//  - "Mom & Pop POS" with the logo goes at the bottom of every slip.
++
++import RecieptLogo from "../RecieptLogo";
++
++export const BRAND_NAME = "Mom & Pop POS";
++
++export function SlipHeader({ shopName, className = "" }) {
++    if (!shopName) return null;
++    return (
++        <h1 className={`text-center font-bold text-xl uppercase mb-2 ${className}`}>
++            {shopName}
++        </h1>
++    );
++}
++
++export function SlipFooter() {
++    return (
++        <div className="mt-8 flex flex-col items-center gap-1">
++            <RecieptLogo className="h-12 w-12 text-black" />
++            <p className="text-center text-xs uppercase tracking-widest">{BRAND_NAME}</p>
++        </div>
++    );
++}
+diff --git a/tests/js/ui/slips.test.jsx b/tests/js/ui/slips.test.jsx
+new file mode 100644
+index 0000000..e57cb16
+--- /dev/null
++++ b/tests/js/ui/slips.test.jsx
+@@ -0,0 +1,56 @@
++// Every printed slip has the shop's own name at the top and "Mom & Pop POS" at the
++// bottom, and never the brand name where the shop name should be.
++
++import React from "react";
++import fs from "fs";
++import path from "path";
++import { render, cleanup } from "@testing-library/react";
++import { BillTemplate } from "@/Components/Sales/BillTemplate";
++import { ReceiptTemplate } from "@/Components/Shared/ReceiptTemplate";
++import { KitchenTicket } from "@/Components/Sales/KitchenTicket";
++
++const items = [{ quantity: 2, name: "Castle Lager", subtotal: 5.2, metadata: { type: "unit" } }];
++const slips = {
++    "bill": (shopName) => <BillTemplate shopName={shopName} title="Receipt" date="13/07/2026" staff="Tendai" items={items} totals={{ total: 5.2 }} />,
++    "receipt": (shopName) => <ReceiptTemplate shopName={shopName} title="Receipt" date="13/07/2026" staff="Tendai" items={items} totals={{ total: 5.2 }} />,
++    "kitchen": (shopName) => <KitchenTicket shopName={shopName} tableName="Patio 2" staff="Tendai" time="19:42" items={items} />,
++};
++
++afterEach(cleanup);
++
++describe.each(Object.keys(slips))("%s slip", (name) => {
++    it("prints the shop's name at the top", () => {
++        const { container } = render(slips[name]("Harare Central"));
++        const text = container.textContent;
++        expect(text.indexOf("Harare Central")).toBeGreaterThanOrEqual(0);
++        expect(text.indexOf("Harare Central")).toBeLessThan(text.indexOf("Castle Lager"));
++    });
++
++    it("prints Mom & Pop POS at the bottom", () => {
++        const { container } = render(slips[name]("Harare Central"));
++        const text = container.textContent;
++        expect(text).toContain("Mom & Pop POS");
++        expect(text.lastIndexOf("Mom & Pop POS")).toBeGreaterThan(text.indexOf("Castle Lager"));
++    });
++
++    it("never puts the brand where the shop name goes", () => {
++        const { container } = render(slips[name](""));
++        const text = container.textContent;
++        expect(text.startsWith("Mom & Pop POS")).toBe(false);
++        expect(container.querySelector("h1")).toBeNull(); // no name, so no heading
++        expect(text).toContain("Mom & Pop POS"); // the footer still shows
++    });
++});
++
++describe("no slip uses a made-up shop name", () => {
++    const root = path.resolve(__dirname, "../../../resources/js");
++    const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
++
++    it("the till does not print 'My Shop'", () => {
++        expect(read("Components/Sales/TerminalPointOfSale.jsx")).not.toContain("My Shop");
++    });
++
++    it("the device layer does not fall back to the brand as the shop name", () => {
++        expect(read("Components/Devices/DeviceSyncProvider.jsx")).not.toContain('"Mom&Pop POS"');
++    });
++});

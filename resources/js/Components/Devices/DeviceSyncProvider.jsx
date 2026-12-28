@@ -33,6 +33,7 @@ const NO_SETTINGS = {
 // What components get when there is no shop (owners, admins) or no provider.
 const INERT = {
     enabled: false,
+    shopName: "",
     peers: [],
     printers: [],
     routes: { bill: "" },
@@ -187,7 +188,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
         (props) => ({
             template: "bill",
             title: props.title || "Bill",
-            props: { shopName: shopName || "Mom&Pop POS", ...props },
+            props: { shopName: shopName || "", ...props },
         }),
         [shopName],
     );
@@ -284,7 +285,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
                 template: "kitchen",
                 title: `Kitchen ${tableName || (orderNo ? `order ${orderNo}` : "")}`.trim(),
                 props: {
-                    shopName: shopName || "Mom&Pop POS",
+                    shopName: shopName || "",
                     tableName: tableName || null,
                     orderNo: orderNo ?? null,
                     staff: userName,
@@ -358,7 +359,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
                 template: "bar",
                 title: `Bar ${tableName || (orderNo ? `order ${orderNo}` : "")}`.trim(),
                 props: {
-                    shopName: shopName || "Mom&Pop POS",
+                    shopName: shopName || "",
                     tableName: tableName || null,
                     orderNo: orderNo ?? null,
                     staff: userName,
@@ -436,6 +437,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
     const value = useMemo(
         () => ({
             enabled: true,
+            shopName,
             deviceId: snap.deviceId,
             deviceName: snap.name,
             canPrint: snap.canPrint,

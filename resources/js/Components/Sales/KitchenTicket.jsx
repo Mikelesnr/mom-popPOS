@@ -1,3 +1,5 @@
+import { SlipHeader, SlipFooter } from "../Shared/SlipParts";
+
 // Kitchen and bar ticket: big, no prices, easy to read from a distance.
 // Shows who rang it up and which table or order it is for. The same layout is
 // used for both stations; `station` is the name printed at the top.
@@ -18,9 +20,7 @@ export const KitchenTicket = ({
 
     return (
         <div className="receipt-print p-6 max-w-sm mx-auto bg-white text-black font-mono">
-            <p className="text-center text-xs uppercase tracking-widest">
-                {shopName}
-            </p>
+            <SlipHeader shopName={shopName} className="text-sm tracking-widest mb-1" />
             <p className="text-center text-sm font-black tracking-widest mt-1">
                 {station}
             </p>
@@ -54,6 +54,8 @@ export const KitchenTicket = ({
             </div>
 
             <hr className="my-3 border-black" />
+
+            <SlipFooter />
         </div>
     );
 };
