@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { usePage } from "@inertiajs/react";
-import { useSwipeable } from "react-swipeable";
+import { ChevronUp, ChevronDown, Table2 } from "lucide-react";
+import { NumericKeypad } from "@/Components/Shared/NumericKeypad";
 import SearchAndTabs from "./Partials/SearchAndTabs";
 import ProductGrid from "./Partials/ProductGrid";
 import TicketCart from "./Partials/TicketCart";
@@ -25,7 +26,11 @@ export default function TerminalPointOfSale() {
     const shopId = auth.user.shop_id;
     const [showTables, setShowTables] = useState(false);
     const [activeTable, setActiveTable] = useState(null);
-    const [activeView, setActiveView] = useState("products");
+    // Phones: is the ticket sheet expanded? Quantity for the next product tapped
+    // (one-shot: it goes back to 1 after one product), and the keypad to set it.
+    const [ticketOpen, setTicketOpen] = useState(false);
+    const [pendingQty, setPendingQty] = useState(1);
+    const [qtyOpen, setQtyOpen] = useState(false);
 
     const [categories, setCategories] = useState([]);
     const [shotSizes, setShotSizes] = useState([]);
@@ -80,18 +85,13 @@ export default function TerminalPointOfSale() {
         setTimeout(() => printReceipt(), 50);
     }, [printTarget]);
 
-    const swipeHandlers = useSwipeable({
-        onSwipedLeft: () => activeView === "products" && setActiveView("cart"),
-        onSwipedRight: () => activeView === "cart" && setActiveView("products"),
-        preventScrollOnSwipe: true,
-    });
 
     const cartTotal = cart.reduce(
         (sum, item) => sum + (parseFloat(item.subtotal) || 0),
         0,
     );
 
-    const { printBill, isKitchenCategory, isBarCategory } = useDeviceSync();
+    const { printBill, isKitchenCategory, isBarCategory, shopName } = useDeviceSync();
     const printBillRemote = () =>
         printBill({
             title: activeTable ? "Table Bill" : "Receipt",
@@ -268,11 +268,34 @@ export default function TerminalPointOfSale() {
     };
     const innerThemeClass = innerBgMap[terminalTheme] || "bg-slate-900 shadow-inner";
 
-    return (
-        <div className={`h-full flex flex-col overflow-hidden font-sans antialiased transition-colors duration-200 ${outerThemeClass}`}>
-            {/* Desktop View */}
-            <div className="hidden md:flex h-full gap-3 p-3">
-                <div className={`w-3/4 flex flex-col p-3 rounded-xl transition-colors duration-200 ${innerThemeClass}`}>
+    const isWide = useIsWide();
+    const isLight = terminalTheme === "light";
+    const itemCount = cart.reduce((n, i) => n + (Number(i.quantity) || 0), 0);
+    const surface = isLight ? "bg-stone-100" : "bg-slate-950";
+    const panel = isLight ? "bg-white" : "bg-slate-900";
+    const ink = isLight ? "text-stone-900" : "text-slate-100";
+
+    const onPrintTicket = () => {
+        if (printBillRemote()) return;
+        const printMetadata = {
+            date: new Date().toLocaleDateString(),
+            staffName: auth.user.name,
+            customerName: activeTable?.customer_name || "Walk-in",
+        };
+        setPrintTarget(
+            activeTable
+                ? { type: "table", ...printMetadata }
+                : { type: "cart", ...printMetadata },
+        );
+        setTimeout(() => {
+            if (printRef.current) printReceipt();
+        }, 100);
+    };
+
+    const productArea = (
+        <>
+            <div className="flex min-w-0 items-center gap-2">
+                <div className="min-w-0 flex-1">
                     <SearchAndTabs
                         categories={categories}
                         activeCategory={activeCategory}
@@ -281,150 +304,157 @@ export default function TerminalPointOfSale() {
                         refreshCatalog={performFullSync}
                         isSyncing={isSyncing}
                     />
-                    <ProductGrid
-                        filteredProducts={filteredProducts}
-                        shotSizes={shotSizes}
-                        addToCart={addToCart}
-                        activeColorClass={activeColorClass}
-                        terminalTheme={terminalTheme}
-                    />
                 </div>
-                <div className="w-1/4 flex flex-col gap-3 h-full">
-                    <div className="flex-1 overflow-hidden rounded-xl shadow-lg bg-white text-slate-900">
+                {isWide && (
+                    <QtyButton qty={pendingQty} onClick={() => setQtyOpen(true)} />
+                )}
+            </div>
+            <ProductGrid
+                filteredProducts={filteredProducts}
+                addToCart={addToCart}
+                activeColorClass={activeColorClass}
+                quantity={pendingQty}
+                onQuantityUsed={() => setPendingQty(1)}
+            />
+        </>
+    );
+
+    return (
+        <div className="relative h-full">
+            {/* ---------- Phones: products full screen, ticket as a sheet ---------- */}
+            {!isWide && (
+            <div className={`flex h-full flex-col overflow-hidden ${surface} font-sans antialiased`}>
+                <div className={`flex min-h-0 flex-1 flex-col gap-2 p-2 ${panel}`}>
+                    {productArea}
+                </div>
+
+                <div className={`flex shrink-0 flex-col rounded-t-2xl shadow-2xl ${panel} ${ticketOpen ? "h-[62dvh]" : ""}`}>
+                    <button
+                        type="button"
+                        onClick={() => setTicketOpen((v) => !v)}
+                        aria-expanded={ticketOpen}
+                        className={`flex min-h-[56px] items-center justify-between gap-3 px-4 font-bold ${ink}`}
+                    >
+                        <span className="truncate">
+                            {activeTable ? `Editing: ${activeTable.name}` : "Ticket"}
+                            <span className="ml-2 text-xs font-medium opacity-70">
+                                {itemCount} {itemCount === 1 ? "item" : "items"}
+                            </span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-2">
+                            <span className="tabular-nums text-lg font-black">${cartTotal.toFixed(2)}</span>
+                            {ticketOpen ? <ChevronDown className="h-5 w-5" aria-hidden="true" /> : <ChevronUp className="h-5 w-5" aria-hidden="true" />}
+                        </span>
+                    </button>
+                    <div className={ticketOpen ? "min-h-0 flex-1 px-2 pb-2" : "hidden"}>
+                        <div className="h-full overflow-hidden rounded-xl bg-white text-slate-900">
+                            <TicketCart
+                                cart={cart}
+                                setCart={setCart}
+                                auth={auth}
+                                activeTable={activeTable}
+                                setActiveTable={setActiveTable}
+                                onPrint={onPrintTicket}
+                            />
+                        </div>
+                    </div>
+                </div>
+
+                {/* Floating: open tables and quantity, top right, phones only */}
+                <div
+                    className="fixed right-3 z-40 flex gap-2"
+                    style={{ top: "calc(env(safe-area-inset-top, 0px) + 0.75rem)" }}
+                >
+                    <QtyButton qty={pendingQty} onClick={() => setQtyOpen(true)} floating />
+                    <button
+                        type="button"
+                        onClick={() => setShowTables(true)}
+                        aria-label="View open tables"
+                        className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500 text-slate-950 shadow-lg ring-1 ring-black/10 active:scale-95"
+                    >
+                        <Table2 className="h-6 w-6" aria-hidden="true" />
+                    </button>
+                </div>
+            </div>
+            )}
+
+            {/* ---------- Tablets and up: side by side, same as desktop ---------- */}
+            {isWide && (
+            <div className={`flex h-full gap-3 overflow-hidden p-3 ${surface} rounded-xl font-sans antialiased`}>
+                <div className={`flex min-h-0 w-3/4 flex-col gap-3 rounded-xl p-3 ${panel}`}>
+                    {productArea}
+                </div>
+                <div className="flex h-full w-1/4 min-h-0 flex-col gap-3">
+                    <div className="min-h-0 flex-1 overflow-hidden rounded-xl bg-white text-slate-900 shadow-lg">
                         <TicketCart
                             cart={cart}
                             setCart={setCart}
                             auth={auth}
                             activeTable={activeTable}
                             setActiveTable={setActiveTable}
-                            onPrint={() => {
-                                if (printBillRemote()) return;
-                                const printMetadata = {
-                                    date: new Date().toLocaleDateString(),
-                                    staffName: auth.user.name,
-                                    customerName:
-                                        activeTable?.customer_name || "Walk-in",
-                                };
-
-                                setPrintTarget(
-                                    activeTable
-                                        ? { type: "table", ...printMetadata }
-                                        : { type: "cart", ...printMetadata },
-                                );
-
-                                setTimeout(() => {
-                                    if (printRef.current) printReceipt();
-                                }, 100);
-                            }}
+                            onPrint={onPrintTicket}
                         />
                     </div>
                     <button
                         onClick={() => setShowTables(true)}
-                        className="w-full bg-amber-500 hover:bg-amber-600 text-slate-950 py-3 rounded-xl font-bold transition-colors duration-200 shrink-0"
+                        className="w-full shrink-0 rounded-xl bg-amber-500 py-3 font-bold text-slate-950 transition-colors duration-200 hover:bg-amber-600"
                     >
                         View My Open Tables
                     </button>
                 </div>
             </div>
+            )}
 
-            {/* Mobile Swipeable View */}
-            <div
-                {...swipeHandlers}
-                className="md:hidden flex-1 flex flex-col overflow-hidden"
-            >
-                <div className="flex-1 overflow-hidden">
-                    {activeView === "products" ? (
-                        <div className={`h-full overflow-y-auto p-2 transition-colors duration-200 ${innerThemeClass}`}>
-                            <SearchAndTabs
-                                categories={categories}
-                                activeCategory={activeCategory}
-                                setActiveCategory={setActiveCategory}
-                                colorPalette={colorPalette}
-                                refreshCatalog={performFullSync}
-                                isSyncing={isSyncing}
-                            />
-                            <ProductGrid
-                                filteredProducts={filteredProducts}
-                                shotSizes={shotSizes}
-                                addToCart={addToCart}
-                                activeColorClass={activeColorClass}
-                                terminalTheme={terminalTheme}
-                            />
-                        </div>
-                    ) : (
-                        /* Wrapped in flex container with padding bottom so it rolls cleanly and never overlaps shell */
-                        <div className="h-full overflow-y-auto p-2 bg-white text-slate-900 flex flex-col gap-3 pb-8">
-                            <div className="flex-1 min-h-[350px]">
-                                <TicketCart
-                                    cart={cart}
-                                    setCart={setCart}
-                                    auth={auth}
-                                    activeTable={activeTable}
-                                    setActiveTable={setActiveTable}
-                                    onPrint={() => {
-                                        if (printBillRemote()) return;
-                                        const printMetadata = {
-                                            date: new Date().toLocaleDateString(),
-                                            staffName: auth.user.name,
-                                            customerName:
-                                                activeTable?.customer_name ||
-                                                "Walk-in",
-                                        };
-
-                                        setPrintTarget(
-                                            activeTable
-                                                ? {
-                                                    type: "table",
-                                                    ...printMetadata,
-                                                }
-                                                : {
-                                                    type: "cart",
-                                                    ...printMetadata,
-                                                },
-                                        );
-
-                                        setTimeout(() => {
-                                            if (printRef.current) printReceipt();
-                                        }, 100);
-                                    }}
-                                />
-                            </div>
-
-                            {/* Hidden Print Container */}
-                            <div className="fixed -left-[9999px] top-0">
-                                <div ref={printRef}>
-                                    {printTarget && (
-                                        <BillTemplate
-                                            shopName="My Shop"
-                                            title={
-                                                printTarget.type === "table"
-                                                    ? "Table Bill"
-                                                    : "Receipt"
-                                            }
-                                            date={new Date().toLocaleDateString()}
-                                            staff={auth.user.name}
-                                            customer={
-                                                printTarget.type === "table"
-                                                    ? activeTable?.name
-                                                    : null
-                                            }
-                                            items={cart}
-                                            totals={{ total: cartTotal }}
-                                        />
-                                    )}
-                                </div>
-                            </div>
-
-                            <button
-                                onClick={() => setShowTables(true)}
-                                className="w-full bg-amber-500 hover:bg-amber-600 text-slate-950 py-4 rounded-xl font-bold transition-colors duration-200 shrink-0"
-                            >
-                                View Open Tables
-                            </button>
-                        </div>
-                    )}
+            {/* Quantity keypad: sets how many the next product adds */}
+            {qtyOpen && (
+                <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">
+                    <div className="w-full max-w-xs rounded-2xl bg-white p-5 text-slate-900 shadow-2xl">
+                        <h2 className="mb-3 text-center text-lg font-bold">How many?</h2>
+                        <p className="mb-3 text-center text-xs text-stone-500">
+                            The next product you tap adds this many. After that it goes back to one.
+                        </p>
+                        <NumericKeypad
+                            onConfirm={(v) => {
+                                setPendingQty(Math.max(1, Math.floor(Number(v) || 1)));
+                                setQtyOpen(false);
+                            }}
+                        />
+                        <button
+                            type="button"
+                            onClick={() => setQtyOpen(false)}
+                            className="mt-3 min-h-[44px] w-full font-medium text-stone-500"
+                        >
+                            Cancel
+                        </button>
+                    </div>
                 </div>
-            </div>
+            )}
+
+            {/* Hidden print container: the receipt is rendered here, then printed */}
+                {/* Hidden Print Container */}
+                <div className="fixed -left-[9999px] top-0">
+                    <div ref={printRef}>
+                        {printTarget && (
+                            <BillTemplate
+                                shopName={shopName}
+                                title={
+                                    printTarget.type === "table"
+                                        ? "Table Bill"
+                                        : "Receipt"
+                                }
+                                date={new Date().toLocaleDateString()}
+                                staff={auth.user.name}
+                                customer={
+                                    printTarget.type === "table"
+                                        ? activeTable?.name
+                                        : null
+                                }
+                                items={cart}
+                                totals={{ total: cartTotal }}
+                            />
+                        )}
+                    </div>
+                </div>
 
             <MyOpenTables
                 auth={auth}
@@ -434,4 +464,52 @@ export default function TerminalPointOfSale() {
             />
         </div>
     );
+}
+
+
+/**
+ * How many the next product adds. Tap to set it on the keypad. It goes back to
+ * one after one product. `floating` is the round phone version in the corner.
+ */
+function QtyButton({ qty, onClick, className = "", floating = false }) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            aria-label={`Quantity ${qty}. Tap to set how many the next product adds`}
+            className={`${
+                floating
+                    ? "h-14 w-14 rounded-2xl bg-slate-100 text-slate-950 shadow-lg ring-1 ring-black/10 active:scale-95"
+                    : "min-h-[48px] min-w-[64px] rounded-xl bg-slate-800 px-3 text-slate-100 hover:bg-slate-700"
+            } flex flex-col items-center justify-center ${className}`}
+        >
+            <span className="text-[10px] font-bold uppercase tracking-wider opacity-70">Qty</span>
+            <span className="text-xl font-black leading-none">×{qty}</span>
+        </button>
+    );
+}
+
+/**
+ * Tablet layout only when the screen is big on BOTH sides, so a phone is always
+ * the phone layout, in portrait or landscape. Tablets (about 768px and up on the
+ * short side) get the side by side layout. Where the browser allows it, the
+ * screen is also asked to stay in portrait (installed app, on most phones).
+ */
+const WIDE_QUERY = "(min-width: 600px) and (min-height: 600px)";
+
+function useIsWide() {
+    const [wide, setWide] = useState(() => !!globalThis.matchMedia?.(WIDE_QUERY)?.matches);
+    useEffect(() => {
+        const mql = globalThis.matchMedia?.(WIDE_QUERY);
+        if (!mql) return;
+        const update = () => setWide(!!mql.matches);
+        update();
+        mql.addEventListener?.("change", update);
+        return () => mql.removeEventListener?.("change", update);
+    }, []);
+    useEffect(() => {
+        // Best effort only: browsers allow this in installed apps and fullscreen.
+        globalThis.screen?.orientation?.lock?.("portrait")?.catch?.(() => {});
+    }, []);
+    return wide;
 }

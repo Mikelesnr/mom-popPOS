@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\OrderItem;
+use App\Models\Recipe;
 use App\Models\Table;
 use App\Models\Shift;
 use Illuminate\Http\Request;
@@ -130,12 +131,18 @@ class SyncOrdersController extends Controller
         $metadata = is_array($rawMetadata) ? $rawMetadata : [];
         $typeValue = $metadata['type'] ?? (is_string($rawMetadata) ? $rawMetadata : 'unit');
 
-        // 2. Prepare attributes for OrderItem
+        // 2. Resolve product_id if a recipe ID or stale pre-reseed catalog ID was sent
+        $productId = $this->resolveProductId(
+            $itemData['product_id'] ?? null,
+            $itemData['name'] ?? null
+        );
+
+        // 3. Prepare attributes for OrderItem
         $attributes = [
             'id' => $itemData['id'] ?? null,
             'orderable_id' => $parentId,
             'orderable_type' => $parentType,
-            'product_id' => $itemData['product_id'] ?? null,
+            'product_id' => $productId,
             'name' => $itemData['name'] ?? null,
             'quantity' => $itemData['quantity'] ?? 0,
             'unit_price' => $itemData['unit_price'] ?? 0,
@@ -171,6 +178,43 @@ class SyncOrdersController extends Controller
             Log::error("Failed to save/deduct item {$attributes['id']}: " . $e->getMessage());
             throw $e;
         }
+    }
+
+    /**
+     * Ensure product_id points to a real products.id row. If the client sent a
+     * recipe.id or a stale product_id from an older seeded catalog, resolve it
+     * to the shop's current product by recipe lookup or exact product name.
+     */
+    private function resolveProductId(?string $productId, ?string $name): ?string
+    {
+        if (!$productId || Product::whereKey($productId)->exists()) {
+            return $productId;
+        }
+
+        $shopId = Auth::user()?->shop_id;
+        if (!$shopId) {
+            return $productId;
+        }
+
+        $recipe = Recipe::where('id', $productId)
+            ->where('shop_id', $shopId)
+            ->first();
+        if ($recipe && $recipe->product_id) {
+            Log::info("Resolved recipe ID {$productId} to product ID {$recipe->product_id}.");
+            return $recipe->product_id;
+        }
+
+        if ($name) {
+            $byName = Product::where('shop_id', $shopId)
+                ->where('name', $name)
+                ->value('id');
+            if ($byName) {
+                Log::warning("Resolved stale product ID {$productId} ('{$name}') to {$byName}.");
+                return $byName;
+            }
+        }
+
+        return $productId;
     }
 
     private function snapshotUnitCost(OrderItem $item): void

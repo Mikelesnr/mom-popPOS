@@ -50,3 +50,18 @@ whole display to selling.
 
 `tests/js/ui/theme.test.jsx`, `shell.test.jsx`, `dashboards.test.jsx` and
 `dashboardPage.test.jsx`.
+
+## The till (Batch 4)
+
+- **Phones (under 768 px wide):** products fill the screen. The ticket is a bar at
+  the bottom showing the item count and total; tap it to expand the ticket. The
+  ticket never opens by itself. "View open tables" and the quantity button float in
+  the top right.
+- **Tablets and up (768 px and wider, including landscape phones):** products and
+  ticket side by side, with a normal "View My Open Tables" button.
+- **Quantity:** one tap adds one of the product. Tap the Qty button to set how many
+  the next product adds on the keypad; it goes back to one after that product.
+  Sized products (bottles) still open the shot / double / bottle choice first.
+- **Product tiles** are 64 px tall or more on phones, and grow with the screen.
+- **Theme:** the till follows the light / dark choice made in the navigation. The
+  choice fires `terminal-theme-changed`, which the till listens for.

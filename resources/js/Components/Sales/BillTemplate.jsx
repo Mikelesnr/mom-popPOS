@@ -1,4 +1,4 @@
-import RecieptLogo from "../RecieptLogo";
+import { SlipHeader, SlipFooter } from "../Shared/SlipParts";
 
 const money = (value) => `$${Number(value || 0).toFixed(2)}`;
 
@@ -12,9 +12,7 @@ export const BillTemplate = ({
     totals,
 }) => (
     <div className="receipt-print p-8 max-w-sm mx-auto bg-white text-black font-mono text-sm border border-black">
-        <h1 className="text-center font-bold text-xl uppercase mb-2">
-            {shopName}
-        </h1>
+        <SlipHeader shopName={shopName} />
         <h2 className="text-center font-bold text-lg mb-4">{title}</h2>
 
         <div className="space-y-1 mb-4">
@@ -48,9 +46,6 @@ export const BillTemplate = ({
             ))}
         </div>
 
-        {/* Footer: Dynamic Logo */}
-        <div className="mt-8 flex justify-center">
-            <RecieptLogo className="h-12 w-12 text-black" />
-        </div>
+        <SlipFooter />
     </div>
 );
