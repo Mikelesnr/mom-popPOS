@@ -1,0 +1,423 @@
+diff --git a/app/Http/Controllers/Accountant/AccountantController.php b/app/Http/Controllers/Accountant/AccountantController.php
+index b2e97c9..788aa17 100644
+--- a/app/Http/Controllers/Accountant/AccountantController.php
++++ b/app/Http/Controllers/Accountant/AccountantController.php
+@@ -12,6 +12,7 @@
+ use Illuminate\Support\Facades\Gate;
+ use Illuminate\Support\Facades\Log;
+ use Illuminate\Support\Facades\Mail;
++use App\Mail\PaymentReminderMail;
+ use Illuminate\Support\Facades\Schema;
+ 
+ /**
+@@ -174,7 +175,7 @@ public function warn(Request $request, Shop $shop)
+         );
+ 
+         foreach ($emails as $email) {
+-            Mail::raw($body, fn($m) => $m->to($email)->subject("Mom & Pop POS: payment reminder for {$shop->name}"));
++            Mail::to($email)->send(new PaymentReminderMail($shop->name, $body));
+         }
+ 
+         $status = !$license ? 'none' : ($license->isCurrentlyValid() ? 'active' : 'inactive');
+diff --git a/app/Http/Controllers/Admin/AdminUserController.php b/app/Http/Controllers/Admin/AdminUserController.php
+index 24a7f0b..95a827e 100644
+--- a/app/Http/Controllers/Admin/AdminUserController.php
++++ b/app/Http/Controllers/Admin/AdminUserController.php
+@@ -97,12 +97,8 @@ public function store(Request $request)
+             'must_change_password' => true,
+         ]);
+ 
+-        \Illuminate\Support\Facades\Mail::raw(
+-            "Hello {$user->name},\n\nA Mom & Pop POS staff account has been created for you.\n\n"
+-                . "Sign in at " . url('/login') . " with:\nEmail: {$user->email}\nTemporary password: {$temporary}\n\n"
+-                . "You will be asked to choose your own password when you first sign in. "
+-                . "If you forget it later, use Forgot password on the sign-in page.",
+-            fn($m) => $m->to($user->email)->subject('Your Mom & Pop POS account'),
++        \Illuminate\Support\Facades\Mail::to($user->email)->send(
++            new \App\Mail\StaffAccountCreatedMail($user->name, $user->email, $temporary)
+         );
+ 
+         return response()->json([
+diff --git a/app/Http/Controllers/Technician/TechnicianController.php b/app/Http/Controllers/Technician/TechnicianController.php
+index 277b6d6..47e6094 100644
+--- a/app/Http/Controllers/Technician/TechnicianController.php
++++ b/app/Http/Controllers/Technician/TechnicianController.php
+@@ -47,7 +47,7 @@ public function overview(Request $request)
+             'health' => $health,
+             'traffic' => $traffic,
+             'activity' => $activity,
+-            'recent_log_errors' => $this->recentLogErrors(),
++            'recent_log_errors' => $this->recentLogErrors((int) $request->query('errors_page', 1)),
+             'shops' => $shops,
+         ]);
+     }
+@@ -417,23 +417,30 @@ private function platformActivity(): array
+         ];
+     }
+ 
+-    private function recentLogErrors(): array
++    /**
++     * Server log errors, newest first, one page at a time. Reads the end of the
++     * log file (the last 256KB), so it stays quick on a large log.
++     */
++    private function recentLogErrors(int $page = 1, int $perPage = 10): array
+     {
++        $page = max(1, $page);
++        $empty = ['data' => [], 'page' => $page, 'last_page' => 1, 'total' => 0];
++
+         $path = storage_path('logs/laravel.log');
+         if (!is_file($path) || !is_readable($path)) {
+-            return [];
++            return $empty;
+         }
+ 
+         try {
+             $size = filesize($path);
+             if ($size === false || $size === 0) {
+-                return [];
++                return $empty;
+             }
+             $handle = fopen($path, 'rb');
+             if (!$handle) {
+-                return [];
++                return $empty;
+             }
+-            $chunk = min($size, 32768);
++            $chunk = min($size, 262144);
+             fseek($handle, -$chunk, SEEK_END);
+             $tail = fread($handle, $chunk) ?: '';
+             fclose($handle);
+@@ -442,20 +449,22 @@ private function recentLogErrors(): array
+             $errors = [];
+             foreach (array_reverse($lines) as $line) {
+                 if (preg_match('/^\[(\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}[^\]]*)\]\s+\S+\.(ERROR|CRITICAL|EMERGENCY):\s*(.+)$/', $line, $m)) {
+-                    $errors[] = [
+-                        'at' => $m[1],
+-                        'level' => $m[2],
+-                        'message' => mb_substr($m[3], 0, 220),
+-                    ];
+-                    if (count($errors) >= 10) {
+-                        break;
+-                    }
++                    $errors[] = ['at' => $m[1], 'level' => $m[2], 'message' => mb_substr($m[3], 0, 220)];
+                 }
+             }
+ 
+-            return $errors;
++            $total = count($errors);
++            $lastPage = max(1, (int) ceil($total / $perPage));
++            $page = min($page, $lastPage);
++
++            return [
++                'data' => array_slice($errors, ($page - 1) * $perPage, $perPage),
++                'page' => $page,
++                'last_page' => $lastPage,
++                'total' => $total,
++            ];
+         } catch (\Throwable) {
+-            return [];
++            return $empty;
+         }
+     }
+ 
+diff --git a/app/Mail/PaymentReminderMail.php b/app/Mail/PaymentReminderMail.php
+new file mode 100644
+index 0000000..9f429ed
+--- /dev/null
++++ b/app/Mail/PaymentReminderMail.php
+@@ -0,0 +1,28 @@
++<?php
++
++namespace App\Mail;
++
++use Illuminate\Bus\Queueable;
++use Illuminate\Contracts\Queue\ShouldQueue;
++use Illuminate\Mail\Mailable;
++use Illuminate\Mail\Mailables\Content;
++use Illuminate\Mail\Mailables\Envelope;
++use Illuminate\Queue\SerializesModels;
++
++/** Payment reminder sent by an accountant to a shop owner. */
++class PaymentReminderMail extends Mailable
++{
++    use Queueable, SerializesModels;
++
++    public function __construct(public string $shopName, public string $body) {}
++
++    public function envelope(): Envelope
++    {
++        return new Envelope(subject: "Mom & Pop POS: payment reminder for {$this->shopName}");
++    }
++
++    public function content(): Content
++    {
++        return new Content(htmlString: nl2br(e($this->body)));
++    }
++}
+diff --git a/app/Mail/StaffAccountCreatedMail.php b/app/Mail/StaffAccountCreatedMail.php
+new file mode 100644
+index 0000000..78914fa
+--- /dev/null
++++ b/app/Mail/StaffAccountCreatedMail.php
+@@ -0,0 +1,36 @@
++<?php
++
++namespace App\Mail;
++
++use Illuminate\Bus\Queueable;
++use Illuminate\Mail\Mailable;
++use Illuminate\Mail\Mailables\Content;
++use Illuminate\Mail\Mailables\Envelope;
++use Illuminate\Queue\SerializesModels;
++
++/** Sent to a new system user with their temporary password. */
++class StaffAccountCreatedMail extends Mailable
++{
++    use Queueable, SerializesModels;
++
++    public function __construct(public string $name, public string $email, public string $temporaryPassword) {}
++
++    public function envelope(): Envelope
++    {
++        return new Envelope(subject: 'Your Mom & Pop POS account');
++    }
++
++    public function content(): Content
++    {
++        $loginUrl = url('/login');
++        $html = 'Hello ' . e($this->name) . ',<br><br>'
++            . 'A Mom &amp; Pop POS staff account has been created for you.<br><br>'
++            . 'Sign in at <a href="' . e($loginUrl) . '">' . e($loginUrl) . '</a> with:<br>'
++            . 'Email: ' . e($this->email) . '<br>'
++            . 'Temporary password: <strong>' . e($this->temporaryPassword) . '</strong><br><br>'
++            . 'You will be asked to choose your own password when you first sign in. '
++            . 'If you forget it later, use Forgot password on the sign-in page.';
++
++        return new Content(htmlString: $html);
++    }
++}
+diff --git a/app/Providers/AppServiceProvider.php b/app/Providers/AppServiceProvider.php
+index 4334274..6c22411 100644
+--- a/app/Providers/AppServiceProvider.php
++++ b/app/Providers/AppServiceProvider.php
+@@ -154,8 +154,7 @@ public function boot(): void
+ 
+         // Accountants (and the system admin) work on shop accounts and payments
+         Gate::define('system-accountant', function (User $user) {
+-            $roleVal = is_object($user->role) ? $user->role->value : (string)$user->role;
+-            return in_array($roleVal, ['system_accountant', 'system_admin'], true);
++            return in_array($user->role, [UserRole::SYSTEM_ACCOUNTANT, UserRole::SYSTEM_ADMIN], true);
+         });
+ 
+ 
+diff --git a/resources/js/Pages/Dashboards/Technician.jsx b/resources/js/Pages/Dashboards/Technician.jsx
+index 9807315..eb4c3e0 100644
+--- a/resources/js/Pages/Dashboards/Technician.jsx
++++ b/resources/js/Pages/Dashboards/Technician.jsx
+@@ -57,18 +57,19 @@ export default function Technician({ auth }) {
+     const [loading, setLoading] = useState(true);
+     const [search, setSearch] = useState("");
+     const [autoRefresh, setAutoRefresh] = useState(true);
++    const [errorsPage, setErrorsPage] = useState(1);
+ 
+     const [openedShop, setOpenedShop] = useState(null);
+     const [loadingShop, setLoadingShop] = useState(false);
+     const [busyKey, setBusyKey] = useState(null);
+ 
+     const fetchOverview = useCallback(
+-        async (q = search) => {
++        async (q = search, page = errorsPage) => {
+             setLoading(true);
+             try {
+-                const { data } = await axios.get(route("technician.overview"), {
+-                    params: q.trim() ? { q: q.trim() } : {},
+-                });
++                const params = { errors_page: page };
++                if (q.trim()) params.q = q.trim();
++                const { data } = await axios.get(route("technician.overview"), { params });
+                 setOverview(data);
+             } catch (err) {
+                 toast.error(err?.response?.data?.message || "Could not load system telemetry.");
+@@ -76,7 +77,7 @@ export default function Technician({ auth }) {
+                 setLoading(false);
+             }
+         },
+-        [search],
++        [search, errorsPage],
+     );
+ 
+     useEffect(() => {
+@@ -455,7 +456,7 @@ export default function Technician({ auth }) {
+                 </h2>
+                 {(!traffic?.recent_errors?.length &&
+                     !health?.queue?.recent_failed?.length &&
+-                    !overview?.recent_log_errors?.length) ? (
++                    !overview?.recent_log_errors?.total) ? (
+                     <p className="text-sm text-emerald-700 flex items-center gap-1.5">
+                         <ShieldCheck className="h-4 w-4" />
+                         No 5xx incidents, failed jobs, or recent server log errors detected.
+@@ -481,7 +482,7 @@ export default function Technician({ auth }) {
+                             </div>
+                         )}
+                         {(health?.queue?.recent_failed?.length > 0 ||
+-                            overview?.recent_log_errors?.length > 0) && (
++                            overview?.recent_log_errors?.total > 0) && (
+                             <div className="space-y-1.5">
+                                 <p className="text-xs font-semibold text-amber-800">
+                                     Failed jobs & log errors
+@@ -495,15 +496,46 @@ export default function Technician({ auth }) {
+                                             [Job {j.queue}] {j.summary} ({j.failed_at})
+                                         </li>
+                                     ))}
+-                                    {(overview?.recent_log_errors || []).slice(0, 5).map((l, i) => (
++                                    {(overview?.recent_log_errors?.data || []).map((l, i) => (
+                                         <li
+                                             key={`${l.at}-${i}`}
+                                             className="rounded bg-stone-100 px-2.5 py-1.5 text-stone-800"
+                                         >
+-                                            [{l.level}] {l.message}
++                                            <span className="text-stone-500">{l.at}</span> [{l.level}] {l.message}
+                                         </li>
+                                     ))}
+                                 </ul>
++                                {overview?.recent_log_errors?.total > 0 && (
++                                    <div className="flex items-center justify-between pt-1 text-xs text-stone-600">
++                                        <button
++                                            type="button"
++                                            disabled={errorsPage <= 1}
++                                            onClick={() => {
++                                                const next = Math.max(1, errorsPage - 1);
++                                                setErrorsPage(next);
++                                                fetchOverview(search, next);
++                                            }}
++                                            className="rounded border border-stone-300 px-2.5 py-1 disabled:opacity-40"
++                                        >
++                                            Newer
++                                        </button>
++                                        <span>
++                                            Page {overview.recent_log_errors.page} of {overview.recent_log_errors.last_page} ({overview.recent_log_errors.total} errors)
++                                        </span>
++                                        <button
++                                            type="button"
++                                            disabled={errorsPage >= overview.recent_log_errors.last_page}
++                                            onClick={() => {
++                                                const next = errorsPage + 1;
++                                                setErrorsPage(next);
++                                                fetchOverview(search, next);
++                                            }}
++                                            className="rounded border border-stone-300 px-2.5 py-1 disabled:opacity-40"
++                                        >
++                                            Older
++                                        </button>
++                                    </div>
++                                )}
+                             </div>
+                         )}
+                     </div>
+diff --git a/tests/Feature/TechnicianErrorPagingTest.php b/tests/Feature/TechnicianErrorPagingTest.php
+new file mode 100644
+index 0000000..8055be9
+--- /dev/null
++++ b/tests/Feature/TechnicianErrorPagingTest.php
+@@ -0,0 +1,39 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Enums\UserRole;
++use App\Models\User;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Tests\TestCase;
++
++class TechnicianErrorPagingTest extends TestCase
++{
++    use RefreshDatabase;
++
++    public function test_log_errors_are_paged_newest_first(): void
++    {
++        $path = storage_path('logs/laravel.log');
++        $lines = [];
++        for ($i = 1; $i <= 25; $i++) {
++            $lines[] = sprintf('[2026-12-30 10:%02d:00] local.ERROR: error number %d', $i, $i);
++        }
++        file_put_contents($path, implode("\n", $lines) . "\n");
++
++        try {
++            $tech = User::factory()->create(['role' => UserRole::SYSTEM_TECHNICIAN, 'shop_id' => null]);
++
++            $first = $this->actingAs($tech)->getJson('/technician/overview?errors_page=1')->assertOk();
++            $first->assertJsonPath('recent_log_errors.total', 25)
++                ->assertJsonPath('recent_log_errors.last_page', 3)
++                ->assertJsonPath('recent_log_errors.page', 1)
++                ->assertJsonPath('recent_log_errors.data.0.message', 'error number 25')
++                ->assertJsonCount(10, 'recent_log_errors.data');
++
++            $last = $this->actingAs($tech)->getJson('/technician/overview?errors_page=3')->assertOk();
++            $last->assertJsonPath('recent_log_errors.page', 3)->assertJsonCount(5, 'recent_log_errors.data');
++        } finally {
++            @unlink($path);
++        }
++    }
++}
+diff --git a/tests/js/ui/technicianPaging.test.jsx b/tests/js/ui/technicianPaging.test.jsx
+new file mode 100644
+index 0000000..20fcc0e
+--- /dev/null
++++ b/tests/js/ui/technicianPaging.test.jsx
+@@ -0,0 +1,56 @@
++// The technician's log errors are paged: Newer and Older move through the pages.
++import React from "react";
++import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
++
++const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
++vi.mock("axios", () => ({ default: api }));
++
++import Technician from "@/Pages/Dashboards/Technician";
++
++const page = (n) => ({
++    server_time: "now",
++    health: {},
++    traffic: {},
++    activity: {},
++    shops: [],
++    recent_log_errors: {
++        data: [{ at: `2026-12-30 0${n}:00`, level: "ERROR", message: `error on page ${n}` }],
++        page: n,
++        last_page: 3,
++        total: 25,
++    },
++});
++
++beforeEach(() => {
++    api.get.mockReset();
++    globalThis.route = (name) => name;
++    api.get.mockImplementation(async (_name, opts) => ({ data: page(opts?.params?.errors_page ?? 1) }));
++});
++afterEach(() => {
++    cleanup();
++    delete globalThis.route;
++});
++
++describe("technician log errors", () => {
++    it("shows the current page and how many errors there are", async () => {
++        render(<Technician auth={{ user: { name: "Tech" } }} />);
++        expect(await screen.findByText(/error on page 1/)).toBeTruthy();
++        expect(screen.getByText(/Page 1 of 3 \(25 errors\)/)).toBeTruthy();
++    });
++
++    it("Older asks the server for the next page, and Newer goes back", async () => {
++        render(<Technician auth={{ user: { name: "Tech" } }} />);
++        await screen.findByText(/error on page 1/);
++        fireEvent.click(screen.getByText("Older"));
++        await waitFor(() => expect(screen.getByText(/error on page 2/)).toBeTruthy());
++        expect(api.get).toHaveBeenLastCalledWith("technician.overview", expect.objectContaining({ params: expect.objectContaining({ errors_page: 2 }) }));
++        fireEvent.click(screen.getByText("Newer"));
++        await waitFor(() => expect(screen.getByText(/error on page 1/)).toBeTruthy());
++    });
++
++    it("Newer is disabled on the first page", async () => {
++        render(<Technician auth={{ user: { name: "Tech" } }} />);
++        await screen.findByText(/error on page 1/);
++        expect(screen.getByText("Newer").disabled).toBe(true);
++    });
++});

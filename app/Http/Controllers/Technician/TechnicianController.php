@@ -47,7 +47,7 @@ class TechnicianController extends Controller
             'health' => $health,
             'traffic' => $traffic,
             'activity' => $activity,
-            'recent_log_errors' => $this->recentLogErrors(),
+            'recent_log_errors' => $this->recentLogErrors((int) $request->query('errors_page', 1)),
             'shops' => $shops,
         ]);
     }
@@ -417,23 +417,30 @@ class TechnicianController extends Controller
         ];
     }
 
-    private function recentLogErrors(): array
+    /**
+     * Server log errors, newest first, one page at a time. Reads the end of the
+     * log file (the last 256KB), so it stays quick on a large log.
+     */
+    private function recentLogErrors(int $page = 1, int $perPage = 10): array
     {
+        $page = max(1, $page);
+        $empty = ['data' => [], 'page' => $page, 'last_page' => 1, 'total' => 0];
+
         $path = storage_path('logs/laravel.log');
         if (!is_file($path) || !is_readable($path)) {
-            return [];
+            return $empty;
         }
 
         try {
             $size = filesize($path);
             if ($size === false || $size === 0) {
-                return [];
+                return $empty;
             }
             $handle = fopen($path, 'rb');
             if (!$handle) {
-                return [];
+                return $empty;
             }
-            $chunk = min($size, 32768);
+            $chunk = min($size, 262144);
             fseek($handle, -$chunk, SEEK_END);
             $tail = fread($handle, $chunk) ?: '';
             fclose($handle);
@@ -442,20 +449,22 @@ class TechnicianController extends Controller
             $errors = [];
             foreach (array_reverse($lines) as $line) {
                 if (preg_match('/^\[(\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}[^\]]*)\]\s+\S+\.(ERROR|CRITICAL|EMERGENCY):\s*(.+)$/', $line, $m)) {
-                    $errors[] = [
-                        'at' => $m[1],
-                        'level' => $m[2],
-                        'message' => mb_substr($m[3], 0, 220),
-                    ];
-                    if (count($errors) >= 10) {
-                        break;
-                    }
+                    $errors[] = ['at' => $m[1], 'level' => $m[2], 'message' => mb_substr($m[3], 0, 220)];
                 }
             }
 
-            return $errors;
+            $total = count($errors);
+            $lastPage = max(1, (int) ceil($total / $perPage));
+            $page = min($page, $lastPage);
+
+            return [
+                'data' => array_slice($errors, ($page - 1) * $perPage, $perPage),
+                'page' => $page,
+                'last_page' => $lastPage,
+                'total' => $total,
+            ];
         } catch (\Throwable) {
-            return [];
+            return $empty;
         }
     }
 

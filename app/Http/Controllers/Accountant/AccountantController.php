@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use App\Mail\PaymentReminderMail;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -174,7 +175,7 @@ class AccountantController extends Controller
         );
 
         foreach ($emails as $email) {
-            Mail::raw($body, fn($m) => $m->to($email)->subject("Mom & Pop POS: payment reminder for {$shop->name}"));
+            Mail::to($email)->send(new PaymentReminderMail($shop->name, $body));
         }
 
         $status = !$license ? 'none' : ($license->isCurrentlyValid() ? 'active' : 'inactive');

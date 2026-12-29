@@ -97,12 +97,8 @@ class AdminUserController extends Controller
             'must_change_password' => true,
         ]);
 
-        \Illuminate\Support\Facades\Mail::raw(
-            "Hello {$user->name},\n\nA Mom & Pop POS staff account has been created for you.\n\n"
-                . "Sign in at " . url('/login') . " with:\nEmail: {$user->email}\nTemporary password: {$temporary}\n\n"
-                . "You will be asked to choose your own password when you first sign in. "
-                . "If you forget it later, use Forgot password on the sign-in page.",
-            fn($m) => $m->to($user->email)->subject('Your Mom & Pop POS account'),
+        \Illuminate\Support\Facades\Mail::to($user->email)->send(
+            new \App\Mail\StaffAccountCreatedMail($user->name, $user->email, $temporary)
         );
 
         return response()->json([
