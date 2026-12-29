@@ -27,6 +27,13 @@ const KEYS = {
 };
 
 export const browserStorage = {
+    remove: (k) => {
+        try {
+            globalThis.localStorage.removeItem(k);
+        } catch {
+            /* private mode */
+        }
+    },
     get: (k) => {
         try {
             return globalThis.localStorage.getItem(k);
@@ -44,6 +51,23 @@ export const browserStorage = {
 };
 
 const uuid = () => globalThis.crypto.randomUUID();
+
+// Everything about the shop that is kept on this device. The device id is not
+// in this list on purpose: keeping it is what keeps a removed device refused.
+const SHOP_KEYS = [
+    "terminal_shop_id",
+    "terminal_shop_type",
+    "terminal_shift_id",
+    "terminal_shop_name",
+    "terminal_shop_settings",
+    "terminal_known_kitchens",
+    "terminal_known_bars",
+    "terminal_route_bill",
+    "terminal_is_kitchen",
+    "terminal_is_bar",
+    "terminal_last_sync",
+    "terminal_last_background_sync",
+];
 
 export function createEngine({
     shopId,
@@ -104,6 +128,7 @@ export function createEngine({
     const savedSettings = readJson(KEYS.shopSettings, {});
     let shopSettings = {
         autoPrintReceipts: !!savedSettings.autoPrintReceipts,
+        taxRate: savedSettings.taxRate ?? null,
         kitchenCategoryIds: Array.isArray(savedSettings.kitchenCategoryIds)
             ? savedSettings.kitchenCategoryIds
             : null,
@@ -186,6 +211,7 @@ export function createEngine({
         bus,
         deviceId,
         getSelfInfo: () => self,
+        onRemoved: () => engine.removeFromShop(),
         // a function lets the caller build the client once the id is known
         signaling: typeof signaling === "function" ? signaling(deviceId) : signaling,
         RTCPeerConnectionImpl,
@@ -258,6 +284,12 @@ export function createEngine({
             barCategoryIds: Array.isArray(raw.bar_category_ids)
                 ? raw.bar_category_ids.map(String)
                 : shopSettings.barCategoryIds,
+            taxRate:
+                raw.tax_rate === undefined
+                    ? shopSettings.taxRate
+                    : raw.tax_rate === null
+                      ? null
+                      : Number(raw.tax_rate),
         };
         if (JSON.stringify(next) === JSON.stringify(shopSettings)) return;
         shopSettings = next;
@@ -341,6 +373,19 @@ export function createEngine({
 
         /** Apply settings in the server's shape, e.g. after a manager changes one. */
         applyShopSettings,
+
+        /**
+         * Management removed this device. Stop, clear this shop's data from the
+         * device, and reload. The device keeps its own id, so it stays refused.
+         */
+        removeFromShop() {
+            engine.stop();
+            SHOP_KEYS.forEach((k) => storage.remove?.(k));
+            Promise.resolve()
+                .then(() => db.delete?.())
+                .catch(() => {})
+                .finally(() => globalThis.location?.reload?.());
+        },
 
         /** The component that actually renders and prints on this device. */
         setPrintHost(host) {

@@ -10,6 +10,7 @@ export const BillTemplate = ({
     customer, // Optional prop
     items,
     totals,
+    taxNote,
 }) => (
     <div className="receipt-print p-8 max-w-sm mx-auto bg-white text-black font-mono text-sm border border-black">
         <SlipHeader shopName={shopName} />
@@ -46,6 +47,7 @@ export const BillTemplate = ({
             ))}
         </div>
 
+        {taxNote && <p className="text-center text-xs mt-2">{taxNote}</p>}
         <SlipFooter />
     </div>
 );

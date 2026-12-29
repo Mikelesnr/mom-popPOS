@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\AdminLicenseEvent;
 use App\Models\Shop;
@@ -13,13 +14,21 @@ use Illuminate\Support\Facades\Gate;
 
 class AdminShopController extends Controller
 {
+    private const RENEWAL_ACTIONS = [
+        'activate',
+        'extend',
+        'update',
+        'payment_recorded',
+        'exception_approved',
+    ];
+
     /**
      * GET /admin/shops?page=1&per_page=20&q=search
      * Alphabetical list with license state for each shop.
      */
     public function index(Request $request)
     {
-        Gate::authorize('system-admin');
+        Gate::authorize('view-system-shops');
 
         $validated = $request->validate([
             'per_page' => ['sometimes', 'integer', 'min:5', 'max:100'],
@@ -28,9 +37,18 @@ class AdminShopController extends Controller
 
         $perPage = (int) ($validated['per_page'] ?? 20);
         $q = trim((string) ($validated['q'] ?? ''));
+        $isAdmin = $request->user()?->role === UserRole::SYSTEM_ADMIN;
 
-        $query = Shop::with(['owners:id,name,email', 'license'])
-            ->orderBy('name');
+        $with = ['owners:id,name,email', 'license'];
+        if ($isAdmin) {
+            $with['licenseEvents'] = fn ($events) => $events
+                ->whereIn('action', self::RENEWAL_ACTIONS)
+                ->with('admin:id,name,email,role')
+                ->orderByDesc('created_at')
+                ->orderByDesc('id');
+        }
+
+        $query = Shop::with($with)->orderBy('name');
 
         if ($q !== '') {
             $like = '%' . $q . '%';
@@ -46,7 +64,7 @@ class AdminShopController extends Controller
         $paginated = $query->paginate($perPage)->withQueryString();
 
         $paginated->getCollection()->transform(
-            fn(Shop $shop) => $this->shopPayload($shop)
+            fn(Shop $shop) => $this->shopPayload($shop, $isAdmin)
         );
 
         return response()->json($paginated);
@@ -59,7 +77,7 @@ class AdminShopController extends Controller
      */
     public function activate(Request $request, Shop $shop)
     {
-        Gate::authorize('system-admin');
+        Gate::authorize('renew-shop-licenses');
 
         $validated = $request->validate([
             'days' => ['sometimes', 'integer', 'min:1', 'max:3650'],
@@ -162,7 +180,7 @@ class AdminShopController extends Controller
      */
     public function extend(Request $request, Shop $shop)
     {
-        Gate::authorize('system-admin');
+        Gate::authorize('renew-shop-licenses');
 
         $validated = $request->validate([
             'days' => ['required', 'integer', 'min:1', 'max:3650'],
@@ -285,11 +303,11 @@ class AdminShopController extends Controller
         });
     }
 
-    private function shopPayload(Shop $shop): array
+    private function shopPayload(Shop $shop, bool $includeRenewalActor = false): array
     {
         $license = $shop->license;
 
-        return [
+        $payload = [
             'id' => $shop->id,
             'name' => $shop->name,
             'shop_type' => $shop->shop_type?->value ?? $shop->shop_type,
@@ -311,6 +329,24 @@ class AdminShopController extends Controller
             ] : null,
             'has_explicit_license' => $license !== null,
         ];
+
+        if ($includeRenewalActor) {
+            $latestRenewal = $shop->relationLoaded('licenseEvents')
+                ? $shop->licenseEvents->first()
+                : null;
+
+            $payload['last_renewed_by'] = $latestRenewal ? [
+                'id' => $latestRenewal->admin?->id,
+                'name' => $latestRenewal->admin?->name ?? 'System',
+                'email' => $latestRenewal->admin?->email,
+                'role' => $latestRenewal->admin?->role?->value ?? $latestRenewal->admin?->role,
+                'action' => $latestRenewal->action,
+                'days' => $latestRenewal->days,
+                'at' => optional($latestRenewal->created_at)->toIso8601String(),
+            ] : null;
+        }
+
+        return $payload;
     }
 
     private function licensePayload(ShopLicense $license): array

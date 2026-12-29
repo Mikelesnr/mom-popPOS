@@ -82,6 +82,24 @@ class ShopController extends Controller
      * Shop-wide print behaviour. Authorization lives in routes/shops.php
      * (managers, shop managers and the owner of this shop).
      */
+    /**
+     * The shop's tax rate, as a percentage. Blank means no tax, and slips then
+     * show no tax line. Managers, shop managers and the owner may set it.
+     */
+    public function updateTax(Request $request, Shop $shop)
+    {
+        Gate::authorize('management', $shop->id);
+
+        $validated = $request->validate([
+            'tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
+        ]);
+
+        $shop->update(['tax_rate' => $validated['tax_rate'] ?? null]);
+        ShopPrintSettings::forget($shop->id);
+
+        return response()->json(['tax_rate' => $shop->fresh()->tax_rate]);
+    }
+
     public function updatePrintSettings(Request $request, Shop $shop)
     {
         $validated = $request->validate([

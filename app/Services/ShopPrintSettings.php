@@ -26,6 +26,7 @@ class ShopPrintSettings
         return Cache::remember(self::key($shopId), self::TTL_SECONDS, function () use ($shopId) {
             return [
                 'auto_print_receipts' => (bool) Shop::query()->whereKey($shopId)->value('auto_print_receipts'),
+                'tax_rate' => Shop::query()->whereKey($shopId)->value('tax_rate'),
                 'kitchen_category_ids' => Category::query()
                     ->where('shop_id', $shopId)
                     ->where('is_kitchen', true)

@@ -53,10 +53,35 @@ class DeviceSignalController extends Controller
             'can_print' => ['sometimes', 'boolean'],
             'is_kitchen' => ['sometimes', 'boolean'],
             'is_bar' => ['sometimes', 'boolean'],
+            'last_sync_at' => ['sometimes', 'nullable', 'date'],
         ]);
 
         $shopId = $user->shop_id;
         $deviceId = $data['device_id'];
+
+        // A device management removed is refused, whatever shop it now claims.
+        $existing = \App\Models\ShopDevice::query()->find($deviceId);
+        if ($existing?->isBlacklisted()) {
+            return response()->json([
+                'error' => 'device_blacklisted',
+                'message' => 'This device has been removed from the shop.',
+            ], 403);
+        }
+
+        // Keep the server's record of this device up to date.
+        \App\Models\ShopDevice::query()->updateOrCreate(
+            ['device_id' => $deviceId],
+            [
+                'shop_id' => $shopId,
+                'name' => $data['name'] ?? null,
+                'user_name' => $user->name,
+                'can_print' => (bool) ($data['can_print'] ?? false),
+                'is_kitchen' => (bool) ($data['is_kitchen'] ?? false),
+                'is_bar' => (bool) ($data['is_bar'] ?? false),
+                'last_seen_at' => now(),
+                'last_sync_at' => $data['last_sync_at'] ?? $existing?->last_sync_at,
+            ],
+        );
 
         Cache::put($this->presenceKey($shopId, $deviceId), [
             'device_id' => $deviceId,

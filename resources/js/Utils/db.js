@@ -519,6 +519,7 @@ export const syncOrdersToServer = async () => {
         method: "POST",
         headers: {
             "Content-Type": "application/json",
+            "X-Device-Id": localStorage.getItem("terminal_device_id") || "",
             "X-CSRF-TOKEN": getCsrfToken(),
         },
         body: JSON.stringify({
@@ -557,6 +558,7 @@ export const syncTablesToServer = async () => {
         method: "POST",
         headers: {
             "Content-Type": "application/json",
+            "X-Device-Id": localStorage.getItem("terminal_device_id") || "",
             "X-CSRF-TOKEN": getCsrfToken(),
         },
         body: JSON.stringify({
@@ -606,6 +608,7 @@ export const syncInventoryLocal = async () => {
             method: "GET",
             headers: {
                 "Content-Type": "application/json",
+                "X-Device-Id": localStorage.getItem("terminal_device_id") || "",
                 "X-CSRF-TOKEN":
                     document.querySelector('meta[name="csrf-token"]')
                         ?.content || "",
@@ -707,6 +710,7 @@ export const syncStockCountsToServer = async () => {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
+                "X-Device-Id": localStorage.getItem("terminal_device_id") || "",
                 "X-CSRF-TOKEN": getCsrfToken(),
             },
             // Payload structure matches backend validation

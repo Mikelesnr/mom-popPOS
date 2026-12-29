@@ -19,6 +19,7 @@ import toast from "react-hot-toast";
 import { BillTemplate } from "./BillTemplate";
 import { useDeviceSync } from "@/Components/Devices/DeviceSyncProvider";
 import { withSyncLock } from "@/Utils/syncLock";
+import { taxNote } from "@/Utils/receipt";
 import { useReactToPrint } from "react-to-print";
 
 export default function TerminalPointOfSale() {
@@ -91,7 +92,7 @@ export default function TerminalPointOfSale() {
         0,
     );
 
-    const { printBill, isKitchenCategory, isBarCategory, shopName } = useDeviceSync();
+    const { printBill, isKitchenCategory, isBarCategory, shopName, shopSettings } = useDeviceSync();
     const printBillRemote = () =>
         printBill({
             title: activeTable ? "Table Bill" : "Receipt",
@@ -170,6 +171,7 @@ export default function TerminalPointOfSale() {
                 await syncInventoryLocal();
             });
 
+            localStorage.setItem("terminal_last_sync", new Date().toISOString());
             toast.success("Sync complete!");
         } catch (err) {
             console.error("Sync failed:", err);
@@ -436,6 +438,7 @@ export default function TerminalPointOfSale() {
                     <div ref={printRef}>
                         {printTarget && (
                             <BillTemplate
+                                taxNote={taxNote(cartTotal, shopSettings?.taxRate)}
                                 shopName={shopName}
                                 title={
                                     printTarget.type === "table"
