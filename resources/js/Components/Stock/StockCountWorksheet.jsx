@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { usePage } from "@inertiajs/react";
 import { useLiveQuery } from "dexie-react-hooks";
 import toast from "react-hot-toast";
@@ -18,6 +18,9 @@ import StockCategoryGroup from "./StockCategoryGroup";
 import { db, getCatalogLocal, syncStockCountsToServer } from "@/Utils/db";
 import PrimaryButton from "@/Components/PrimaryButton";
 
+const isRecipeProduct = (p) =>
+    Boolean(p?.recipe || p?.is_recipe || p?.recipe_id);
+
 export default function StockCountWorksheet() {
     // 1. Get auth data to find active shop_id internally
     const { auth } = usePage().props;
@@ -36,7 +39,7 @@ export default function StockCountWorksheet() {
     });
 
     // Sync state when the catalog actually loads from Dexie
-    React.useEffect(() => {
+    useEffect(() => {
         if (dexie_catalogue?.menu) {
             setMenu(mapCatalogToUiState(dexie_catalogue.menu));
         }
@@ -117,16 +120,20 @@ export default function StockCountWorksheet() {
 
     // --- HELPERS ---
 
-    // Helper to transform raw menu data to include UI state trackers
+    // Helper to transform raw menu data to include UI state trackers, excluding recipes
     function mapCatalogToUiState(menuData) {
-        return menuData.map((cat) => ({
-            ...cat,
-            products: cat.products.map((p) => ({
-                ...p,
-                // Internal UI tracker for inputs
-                ui_state: { shots: null, each_count: null },
-            })),
-        }));
+        return menuData
+            .map((cat) => ({
+                ...cat,
+                products: (cat.products || [])
+                    .filter((p) => !isRecipeProduct(p))
+                    .map((p) => ({
+                        ...p,
+                        // Internal UI tracker for inputs
+                        ui_state: { shots: null, each_count: null },
+                    })),
+            }))
+            .filter((cat) => cat.products.length > 0);
     }
 
     // --- EVENT HANDLERS ---

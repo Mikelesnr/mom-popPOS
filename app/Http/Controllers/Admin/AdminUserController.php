@@ -16,10 +16,6 @@ class AdminUserController extends Controller
 {
     use ManagesUsers;
 
-    /**
-     * Platform-only roles. Tenant roles (owner and below) are managed by
-     * StaffController — admins never create or edit tenant users.
-     */
     private const PLATFORM_ROLES = [
         'system_staff',
         'system_technician',
@@ -27,10 +23,6 @@ class AdminUserController extends Controller
         'system_admin',
     ];
 
-    /**
-     * Which roles the authenticated admin may create. Non-root admins cannot
-     * create another system admin.
-     */
     private function assignableRolesFor(User $authUser): array
     {
         $all = [
@@ -58,7 +50,6 @@ class AdminUserController extends Controller
             UserRole::SYSTEM_ACCOUNTANT,
         ]);
 
-        // Non-root admins cannot see the root admin.
         if (!$me->isRootAdmin() && $rootEmail) {
             $query->whereRaw('LOWER(email) <> ?', [strtolower($rootEmail)]);
         }
@@ -89,16 +80,30 @@ class AdminUserController extends Controller
             abort(403, 'You do not have permission to create that role.');
         }
 
-        $validated = $this->validateUserInput($request);
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', Rule::unique('users')],
+        ]);
+
+        $temporary = \Illuminate\Support\Str::password(14);
 
         $user = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
-            'password' => Hash::make($validated['password']),
+            'password' => Hash::make($temporary),
             'role' => UserRole::from($request->role),
             'shop_id' => null,
             'email_verified_at' => now(),
+            'must_change_password' => true,
         ]);
+
+        \Illuminate\Support\Facades\Mail::raw(
+            "Hello {$user->name},\n\nA Mom & Pop POS staff account has been created for you.\n\n"
+                . "Sign in at " . url('/login') . " with:\nEmail: {$user->email}\nTemporary password: {$temporary}\n\n"
+                . "You will be asked to choose your own password when you first sign in. "
+                . "If you forget it later, use Forgot password on the sign-in page.",
+            fn($m) => $m->to($user->email)->subject('Your Mom & Pop POS account'),
+        );
 
         return response()->json([
             'id' => $user->id,
@@ -130,11 +135,9 @@ class AdminUserController extends Controller
         ]);
 
         if (array_key_exists('role', $validated)) {
-            // Nobody can demote the root admin.
             if ($user->isRootAdmin() && $validated['role'] !== 'system_admin') {
                 abort(403, 'The root administrator cannot be demoted.');
             }
-            // Only the root admin can promote to system_admin.
             if ($validated['role'] === 'system_admin' && !$me->isRootAdmin()) {
                 abort(403, 'Only the root administrator can promote to system administrator.');
             }
@@ -183,25 +186,24 @@ class AdminUserController extends Controller
 
         $me = $request->user();
 
-        if ($user->isRootAdmin()) {
-            abort(403, 'The root administrator cannot be deleted.');
+        if ($user->id === $me->id) {
+            abort(422, 'You cannot remove your own account.');
         }
 
-        if ($user->id === $me->id) {
-            abort(403, 'You cannot delete your own account.');
+        if ($user->isRootAdmin()) {
+            abort(403, 'The root administrator cannot be deleted.');
         }
 
         if (!in_array($user->role->value, self::PLATFORM_ROLES, true)) {
             abort(404, 'Not a platform user.');
         }
 
-        // Non-root admins cannot delete another admin.
         if ($user->role === UserRole::SYSTEM_ADMIN && !$me->isRootAdmin()) {
             abort(403, 'Only the root administrator can delete another system administrator.');
         }
 
         $user->delete();
 
-        return response()->noContent();
+        return response()->json(['success' => true], 200);
     }
 }

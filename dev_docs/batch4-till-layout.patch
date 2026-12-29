@@ -1,0 +1,708 @@
+diff --git a/dev_docs/staff_shell.md b/dev_docs/staff_shell.md
+index f98c8ab..a232a58 100644
+--- a/dev_docs/staff_shell.md
++++ b/dev_docs/staff_shell.md
+@@ -50,3 +50,18 @@ ## Tests
+ 
+ `tests/js/ui/theme.test.jsx`, `shell.test.jsx`, `dashboards.test.jsx` and
+ `dashboardPage.test.jsx`.
++
++## The till (Batch 4)
++
++- **Phones (under 768 px wide):** products fill the screen. The ticket is a bar at
++  the bottom showing the item count and total; tap it to expand the ticket. The
++  ticket never opens by itself. "View open tables" and the quantity button float in
++  the top right.
++- **Tablets and up (768 px and wider, including landscape phones):** products and
++  ticket side by side, with a normal "View My Open Tables" button.
++- **Quantity:** one tap adds one of the product. Tap the Qty button to set how many
++  the next product adds on the keypad; it goes back to one after that product.
++  Sized products (bottles) still open the shot / double / bottle choice first.
++- **Product tiles** are 64 px tall or more on phones, and grow with the screen.
++- **Theme:** the till follows the light / dark choice made in the navigation. The
++  choice fires `terminal-theme-changed`, which the till listens for.
+diff --git a/resources/js/Components/Sales/Partials/ProductGrid.jsx b/resources/js/Components/Sales/Partials/ProductGrid.jsx
+index 735be09..91ac7c6 100644
+--- a/resources/js/Components/Sales/Partials/ProductGrid.jsx
++++ b/resources/js/Components/Sales/Partials/ProductGrid.jsx
+@@ -1,151 +1,58 @@
++// ProductGrid.jsx
++//
++// One tap adds the product: one of it, or the quantity chosen with the Qty button
++// (see TerminalPointOfSale). Products that come in sizes (shot, double, bottle)
++// still open the size choice first.
+ import React, { useState } from "react";
+ import BottleOptionModal from "@/Components/Sales/Partials/BottleOptionModal";
+-import { NumericKeypad } from "@/Components/Shared/NumericKeypad";
+ 
+ export default function ProductGrid({
+     filteredProducts,
+-    shotSizes,
+     addToCart,
+     activeColorClass,
+-    terminalTheme = "dark",
++    quantity = 1,
++    onQuantityUsed = () => {},
+ }) {
+     const [selectedProduct, setSelectedProduct] = useState(null);
+     const [isModalOpen, setIsModalOpen] = useState(false);
+-    const [isKeypadOpen, setIsKeypadOpen] = useState(false);
+ 
+     const handleProductClick = (product) => {
+-        setSelectedProduct(product);
+         if (product.bottle_specs) {
++            setSelectedProduct(product);
+             setIsModalOpen(true);
+-        } else {
+-            setIsKeypadOpen(true);
++            return;
+         }
+-    };
+-
+-    const handleUnitConfirm = (qty) => {
+-        if (qty > 0) {
+-            addToCart(selectedProduct, { type: "unit" }, qty);
+-        }
+-        setIsKeypadOpen(false);
+-    };
+-
+-    // Calculate item specific classes per theme
+-    const getButtonThemeClasses = (isEven) => {
+-        switch (terminalTheme) {
+-            case "light":
+-                return isEven
+-                    ? "bg-blue-100 hover:bg-blue-200 text-blue-950 border-blue-300 active:bg-blue-300 shadow-sm"
+-                    : "bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border-emerald-300 active:bg-emerald-300 shadow-sm";
+-            case "terminal":
+-                return isEven
+-                    ? "bg-black text-green-400 border-green-500/80 hover:bg-green-950/70 active:bg-green-800 font-mono"
+-                    : "bg-zinc-900 text-green-300 border-green-600/60 hover:bg-green-950/70 active:bg-green-800 font-mono";
+-            case "retro":
+-                return isEven
+-                    ? "bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-300 active:bg-amber-300"
+-                    : "bg-orange-100 hover:bg-orange-200 text-amber-950 border-orange-300 active:bg-orange-300";
+-            case "emerald":
+-                return isEven
+-                    ? "bg-emerald-800 hover:bg-emerald-700 text-emerald-100 border-emerald-500 active:bg-emerald-500"
+-                    : "bg-teal-800 hover:bg-teal-700 text-teal-100 border-teal-500 active:bg-teal-500";
+-            case "indigo":
+-                return isEven
+-                    ? "bg-indigo-800 hover:bg-indigo-700 text-indigo-100 border-indigo-500 active:bg-indigo-500"
+-                    : "bg-violet-800 hover:bg-violet-700 text-violet-100 border-violet-500 active:bg-violet-500";
+-            case "dark":
+-            default:
+-                return isEven
+-                    ? "bg-indigo-900 text-indigo-100 border-indigo-700 hover:bg-indigo-700 active:bg-indigo-600"
+-                    : "bg-emerald-900 text-emerald-100 border-emerald-700 hover:bg-emerald-700 active:bg-emerald-600";
+-        }
+-    };
+-
+-    // Modal wrapper themes
+-    const modalThemeStyles = {
+-        light: {
+-            bg: "bg-white border border-slate-200",
+-            text: "text-slate-900",
+-            cancelBtn: "text-slate-500 hover:text-slate-700 hover:bg-slate-100",
+-        },
+-        terminal: {
+-            bg: "bg-zinc-950 border border-green-800/80 font-mono",
+-            text: "text-green-400",
+-            cancelBtn: "text-red-400 hover:text-red-300 hover:bg-red-950/30",
+-        },
+-        retro: {
+-            bg: "bg-orange-50 border border-amber-300",
+-            text: "text-amber-950",
+-            cancelBtn: "text-amber-700 hover:text-amber-900 hover:bg-amber-100",
+-        },
+-        emerald: {
+-            bg: "bg-emerald-900 border border-emerald-700",
+-            text: "text-emerald-50",
+-            cancelBtn: "text-emerald-300 hover:text-emerald-100 hover:bg-emerald-800/50",
+-        },
+-        indigo: {
+-            bg: "bg-indigo-900 border border-indigo-700",
+-            text: "text-indigo-50",
+-            cancelBtn: "text-indigo-300 hover:text-indigo-100 hover:bg-indigo-800/50",
+-        },
+-        dark: {
+-            bg: "bg-slate-900 border border-slate-700",
+-            text: "text-slate-100",
+-            cancelBtn: "text-slate-400 hover:text-slate-200 hover:bg-slate-800",
+-        },
+-    }[terminalTheme] || {
+-        bg: "bg-slate-900 border border-slate-700",
+-        text: "text-slate-100",
+-        cancelBtn: "text-slate-400 hover:text-slate-200 hover:bg-slate-800",
++        addToCart(product, { type: "unit" }, quantity);
++        onQuantityUsed();
+     };
+ 
+     return (
+         <>
+-            <div className="flex-1 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 p-3 select-none content-start">
+-                {filteredProducts.map((product, index) => {
+-                    const isEven = index % 2 === 0;
+-
+-                    return (
+-                        <button
+-                            key={product.id}
+-                            onClick={() => handleProductClick(product)}
+-                            className={`h-28 p-3 rounded-2xl text-base sm:text-lg font-bold leading-snug transition-all flex flex-col items-center justify-center text-center break-words shadow-sm border-2 ${getButtonThemeClasses(isEven)}`}
+-                        >
+-                            {product.name}
+-                        </button>
+-                    );
+-                })}
++            {/* Tiles scale with the screen: small but comfortable on a phone,
++                larger on tablets and desktops. Never smaller than 64px. */}
++            <div className="grid min-h-0 flex-1 content-start select-none grid-cols-3 gap-1.5 overflow-y-auto p-1 sm:grid-cols-4 sm:gap-2 md:grid-cols-4 xl:grid-cols-6">
++                {filteredProducts.map((product) => (
++                    <button
++                        key={product.id}
++                        type="button"
++                        onClick={() => handleProductClick(product)}
++                        className={`flex min-h-[64px] items-center justify-center rounded-xl px-1.5 py-2 text-center text-[11px] font-bold leading-tight shadow transition-transform active:scale-95 sm:min-h-[84px] sm:text-sm lg:min-h-[96px] lg:text-base ${activeColorClass}`}
++                    >
++                        <span className="line-clamp-3">{product.name}</span>
++                    </button>
++                ))}
+             </div>
+ 
+-            {/* Bottle Option Modal for spirits */}
+-            {isModalOpen && (
++            {isModalOpen && selectedProduct && (
+                 <BottleOptionModal
+                     product={selectedProduct}
+                     onClose={() => setIsModalOpen(false)}
+-                    onSelect={addToCart}
++                    onSelect={(p, meta, qty) => {
++                        addToCart(p, meta, qty);
++                        onQuantityUsed();
++                    }}
+                 />
+             )}
+-
+-            {/* Standard Unit Keypad Modal */}
+-            {isKeypadOpen && (
+-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+-                    <div className={`p-6 rounded-xl shadow-2xl w-full max-w-sm ${modalThemeStyles.bg}`}>
+-                        <h2 className={`font-bold text-lg mb-4 text-center ${modalThemeStyles.text}`}>
+-                            Quantity for {selectedProduct?.name}
+-                        </h2>
+-                        <NumericKeypad
+-                            onConfirm={handleUnitConfirm}
+-                            terminalTheme={terminalTheme}
+-                        />
+-                        <button
+-                            type="button"
+-                            onClick={() => setIsKeypadOpen(false)}
+-                            className={`w-full mt-3 py-2.5 text-sm font-semibold rounded-lg transition-colors ${modalThemeStyles.cancelBtn}`}
+-                        >
+-                            Cancel
+-                        </button>
+-                    </div>
+-                </div>
+-            )}
+         </>
+     );
+ }
+diff --git a/resources/js/Components/Sales/TerminalPointOfSale.jsx b/resources/js/Components/Sales/TerminalPointOfSale.jsx
+index d71c302..33ebe65 100644
+--- a/resources/js/Components/Sales/TerminalPointOfSale.jsx
++++ b/resources/js/Components/Sales/TerminalPointOfSale.jsx
+@@ -1,6 +1,7 @@
+ import React, { useState, useEffect, useRef } from "react";
+ import { usePage } from "@inertiajs/react";
+-import { useSwipeable } from "react-swipeable";
++import { ChevronUp, ChevronDown, Table2 } from "lucide-react";
++import { NumericKeypad } from "@/Components/Shared/NumericKeypad";
+ import SearchAndTabs from "./Partials/SearchAndTabs";
+ import ProductGrid from "./Partials/ProductGrid";
+ import TicketCart from "./Partials/TicketCart";
+@@ -25,7 +26,11 @@ export default function TerminalPointOfSale() {
+     const shopId = auth.user.shop_id;
+     const [showTables, setShowTables] = useState(false);
+     const [activeTable, setActiveTable] = useState(null);
+-    const [activeView, setActiveView] = useState("products");
++    // Phones: is the ticket sheet expanded? Quantity for the next product tapped
++    // (one-shot: it goes back to 1 after one product), and the keypad to set it.
++    const [ticketOpen, setTicketOpen] = useState(false);
++    const [pendingQty, setPendingQty] = useState(1);
++    const [qtyOpen, setQtyOpen] = useState(false);
+ 
+     const [categories, setCategories] = useState([]);
+     const [shotSizes, setShotSizes] = useState([]);
+@@ -80,11 +85,6 @@ export default function TerminalPointOfSale() {
+         setTimeout(() => printReceipt(), 50);
+     }, [printTarget]);
+ 
+-    const swipeHandlers = useSwipeable({
+-        onSwipedLeft: () => activeView === "products" && setActiveView("cart"),
+-        onSwipedRight: () => activeView === "cart" && setActiveView("products"),
+-        preventScrollOnSwipe: true,
+-    });
+ 
+     const cartTotal = cart.reduce(
+         (sum, item) => sum + (parseFloat(item.subtotal) || 0),
+@@ -268,11 +268,33 @@ export default function TerminalPointOfSale() {
+     };
+     const innerThemeClass = innerBgMap[terminalTheme] || "bg-slate-900 shadow-inner";
+ 
+-    return (
+-        <div className={`h-full flex flex-col overflow-hidden font-sans antialiased transition-colors duration-200 ${outerThemeClass}`}>
+-            {/* Desktop View */}
+-            <div className="hidden md:flex h-full gap-3 p-3">
+-                <div className={`w-3/4 flex flex-col p-3 rounded-xl transition-colors duration-200 ${innerThemeClass}`}>
++    const isLight = terminalTheme === "light";
++    const itemCount = cart.reduce((n, i) => n + (Number(i.quantity) || 0), 0);
++    const surface = isLight ? "bg-stone-100" : "bg-slate-950";
++    const panel = isLight ? "bg-white" : "bg-slate-900";
++    const ink = isLight ? "text-stone-900" : "text-slate-100";
++
++    const onPrintTicket = () => {
++        if (printBillRemote()) return;
++        const printMetadata = {
++            date: new Date().toLocaleDateString(),
++            staffName: auth.user.name,
++            customerName: activeTable?.customer_name || "Walk-in",
++        };
++        setPrintTarget(
++            activeTable
++                ? { type: "table", ...printMetadata }
++                : { type: "cart", ...printMetadata },
++        );
++        setTimeout(() => {
++            if (printRef.current) printReceipt();
++        }, 100);
++    };
++
++    const productArea = (
++        <>
++            <div className="flex min-w-0 items-center gap-2">
++                <div className="min-w-0 flex-1">
+                     <SearchAndTabs
+                         categories={categories}
+                         activeCategory={activeCategory}
+@@ -281,150 +303,155 @@ export default function TerminalPointOfSale() {
+                         refreshCatalog={performFullSync}
+                         isSyncing={isSyncing}
+                     />
+-                    <ProductGrid
+-                        filteredProducts={filteredProducts}
+-                        shotSizes={shotSizes}
+-                        addToCart={addToCart}
+-                        activeColorClass={activeColorClass}
+-                        terminalTheme={terminalTheme}
+-                    />
+                 </div>
+-                <div className="w-1/4 flex flex-col gap-3 h-full">
+-                    <div className="flex-1 overflow-hidden rounded-xl shadow-lg bg-white text-slate-900">
++                <QtyButton
++                    qty={pendingQty}
++                    onClick={() => setQtyOpen(true)}
++                    className="hidden md:flex"
++                />
++            </div>
++            <ProductGrid
++                filteredProducts={filteredProducts}
++                addToCart={addToCart}
++                activeColorClass={activeColorClass}
++                quantity={pendingQty}
++                onQuantityUsed={() => setPendingQty(1)}
++            />
++        </>
++    );
++
++    return (
++        <div className="relative h-full">
++            {/* ---------- Phones: products full screen, ticket as a sheet ---------- */}
++            <div className={`flex h-full flex-col overflow-hidden md:hidden ${surface} font-sans antialiased`}>
++                <div className={`flex min-h-0 flex-1 flex-col gap-2 p-2 ${panel}`}>
++                    {productArea}
++                </div>
++
++                <div className={`flex shrink-0 flex-col rounded-t-2xl shadow-2xl ${panel} ${ticketOpen ? "h-[62dvh]" : ""}`}>
++                    <button
++                        type="button"
++                        onClick={() => setTicketOpen((v) => !v)}
++                        aria-expanded={ticketOpen}
++                        className={`flex min-h-[56px] items-center justify-between gap-3 px-4 font-bold ${ink}`}
++                    >
++                        <span className="truncate">
++                            {activeTable ? `Editing: ${activeTable.name}` : "Ticket"}
++                            <span className="ml-2 text-xs font-medium opacity-70">
++                                {itemCount} {itemCount === 1 ? "item" : "items"}
++                            </span>
++                        </span>
++                        <span className="flex shrink-0 items-center gap-2">
++                            <span className="tabular-nums text-lg font-black">${cartTotal.toFixed(2)}</span>
++                            {ticketOpen ? <ChevronDown className="h-5 w-5" aria-hidden="true" /> : <ChevronUp className="h-5 w-5" aria-hidden="true" />}
++                        </span>
++                    </button>
++                    <div className={ticketOpen ? "min-h-0 flex-1 px-2 pb-2" : "hidden"}>
++                        <div className="h-full overflow-hidden rounded-xl bg-white text-slate-900">
++                            <TicketCart
++                                cart={cart}
++                                setCart={setCart}
++                                auth={auth}
++                                activeTable={activeTable}
++                                setActiveTable={setActiveTable}
++                                onPrint={onPrintTicket}
++                            />
++                        </div>
++                    </div>
++                </div>
++
++                {/* Floating: open tables and quantity, top right, phones only */}
++                <div
++                    className="fixed right-3 z-40 flex gap-2 md:hidden"
++                    style={{ top: "calc(env(safe-area-inset-top, 0px) + 0.75rem)" }}
++                >
++                    <QtyButton qty={pendingQty} onClick={() => setQtyOpen(true)} floating />
++                    <button
++                        type="button"
++                        onClick={() => setShowTables(true)}
++                        aria-label="View open tables"
++                        className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500 text-slate-950 shadow-lg ring-1 ring-black/10 active:scale-95"
++                    >
++                        <Table2 className="h-6 w-6" aria-hidden="true" />
++                    </button>
++                </div>
++            </div>
++
++            {/* ---------- Tablets and up: side by side, same as desktop ---------- */}
++            <div className={`hidden h-full gap-3 overflow-hidden p-3 md:flex ${surface} rounded-xl font-sans antialiased`}>
++                <div className={`flex min-h-0 w-3/4 flex-col gap-3 rounded-xl p-3 ${panel}`}>
++                    {productArea}
++                </div>
++                <div className="flex h-full w-1/4 min-h-0 flex-col gap-3">
++                    <div className="min-h-0 flex-1 overflow-hidden rounded-xl bg-white text-slate-900 shadow-lg">
+                         <TicketCart
+                             cart={cart}
+                             setCart={setCart}
+                             auth={auth}
+                             activeTable={activeTable}
+                             setActiveTable={setActiveTable}
+-                            onPrint={() => {
+-                                if (printBillRemote()) return;
+-                                const printMetadata = {
+-                                    date: new Date().toLocaleDateString(),
+-                                    staffName: auth.user.name,
+-                                    customerName:
+-                                        activeTable?.customer_name || "Walk-in",
+-                                };
+-
+-                                setPrintTarget(
+-                                    activeTable
+-                                        ? { type: "table", ...printMetadata }
+-                                        : { type: "cart", ...printMetadata },
+-                                );
+-
+-                                setTimeout(() => {
+-                                    if (printRef.current) printReceipt();
+-                                }, 100);
+-                            }}
++                            onPrint={onPrintTicket}
+                         />
+                     </div>
+                     <button
+                         onClick={() => setShowTables(true)}
+-                        className="w-full bg-amber-500 hover:bg-amber-600 text-slate-950 py-3 rounded-xl font-bold transition-colors duration-200 shrink-0"
++                        className="w-full shrink-0 rounded-xl bg-amber-500 py-3 font-bold text-slate-950 transition-colors duration-200 hover:bg-amber-600"
+                     >
+                         View My Open Tables
+                     </button>
+                 </div>
+             </div>
+ 
+-            {/* Mobile Swipeable View */}
+-            <div
+-                {...swipeHandlers}
+-                className="md:hidden flex-1 flex flex-col overflow-hidden"
+-            >
+-                <div className="flex-1 overflow-hidden">
+-                    {activeView === "products" ? (
+-                        <div className={`h-full overflow-y-auto p-2 transition-colors duration-200 ${innerThemeClass}`}>
+-                            <SearchAndTabs
+-                                categories={categories}
+-                                activeCategory={activeCategory}
+-                                setActiveCategory={setActiveCategory}
+-                                colorPalette={colorPalette}
+-                                refreshCatalog={performFullSync}
+-                                isSyncing={isSyncing}
+-                            />
+-                            <ProductGrid
+-                                filteredProducts={filteredProducts}
+-                                shotSizes={shotSizes}
+-                                addToCart={addToCart}
+-                                activeColorClass={activeColorClass}
+-                                terminalTheme={terminalTheme}
++            {/* Quantity keypad: sets how many the next product adds */}
++            {qtyOpen && (
++                <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">
++                    <div className="w-full max-w-xs rounded-2xl bg-white p-5 text-slate-900 shadow-2xl">
++                        <h2 className="mb-3 text-center text-lg font-bold">How many?</h2>
++                        <p className="mb-3 text-center text-xs text-stone-500">
++                            The next product you tap adds this many. After that it goes back to one.
++                        </p>
++                        <NumericKeypad
++                            onConfirm={(v) => {
++                                setPendingQty(Math.max(1, Math.floor(Number(v) || 1)));
++                                setQtyOpen(false);
++                            }}
++                        />
++                        <button
++                            type="button"
++                            onClick={() => setQtyOpen(false)}
++                            className="mt-3 min-h-[44px] w-full font-medium text-stone-500"
++                        >
++                            Cancel
++                        </button>
++                    </div>
++                </div>
++            )}
++
++            {/* Hidden print container: the receipt is rendered here, then printed */}
++                {/* Hidden Print Container */}
++                <div className="fixed -left-[9999px] top-0">
++                    <div ref={printRef}>
++                        {printTarget && (
++                            <BillTemplate
++                                shopName="My Shop"
++                                title={
++                                    printTarget.type === "table"
++                                        ? "Table Bill"
++                                        : "Receipt"
++                                }
++                                date={new Date().toLocaleDateString()}
++                                staff={auth.user.name}
++                                customer={
++                                    printTarget.type === "table"
++                                        ? activeTable?.name
++                                        : null
++                                }
++                                items={cart}
++                                totals={{ total: cartTotal }}
+                             />
+-                        </div>
+-                    ) : (
+-                        /* Wrapped in flex container with padding bottom so it rolls cleanly and never overlaps shell */
+-                        <div className="h-full overflow-y-auto p-2 bg-white text-slate-900 flex flex-col gap-3 pb-8">
+-                            <div className="flex-1 min-h-[350px]">
+-                                <TicketCart
+-                                    cart={cart}
+-                                    setCart={setCart}
+-                                    auth={auth}
+-                                    activeTable={activeTable}
+-                                    setActiveTable={setActiveTable}
+-                                    onPrint={() => {
+-                                        if (printBillRemote()) return;
+-                                        const printMetadata = {
+-                                            date: new Date().toLocaleDateString(),
+-                                            staffName: auth.user.name,
+-                                            customerName:
+-                                                activeTable?.customer_name ||
+-                                                "Walk-in",
+-                                        };
+-
+-                                        setPrintTarget(
+-                                            activeTable
+-                                                ? {
+-                                                    type: "table",
+-                                                    ...printMetadata,
+-                                                }
+-                                                : {
+-                                                    type: "cart",
+-                                                    ...printMetadata,
+-                                                },
+-                                        );
+-
+-                                        setTimeout(() => {
+-                                            if (printRef.current) printReceipt();
+-                                        }, 100);
+-                                    }}
+-                                />
+-                            </div>
+-
+-                            {/* Hidden Print Container */}
+-                            <div className="fixed -left-[9999px] top-0">
+-                                <div ref={printRef}>
+-                                    {printTarget && (
+-                                        <BillTemplate
+-                                            shopName="My Shop"
+-                                            title={
+-                                                printTarget.type === "table"
+-                                                    ? "Table Bill"
+-                                                    : "Receipt"
+-                                            }
+-                                            date={new Date().toLocaleDateString()}
+-                                            staff={auth.user.name}
+-                                            customer={
+-                                                printTarget.type === "table"
+-                                                    ? activeTable?.name
+-                                                    : null
+-                                            }
+-                                            items={cart}
+-                                            totals={{ total: cartTotal }}
+-                                        />
+-                                    )}
+-                                </div>
+-                            </div>
+-
+-                            <button
+-                                onClick={() => setShowTables(true)}
+-                                className="w-full bg-amber-500 hover:bg-amber-600 text-slate-950 py-4 rounded-xl font-bold transition-colors duration-200 shrink-0"
+-                            >
+-                                View Open Tables
+-                            </button>
+-                        </div>
+-                    )}
++                        )}
++                    </div>
+                 </div>
+-            </div>
+ 
+             <MyOpenTables
+                 auth={auth}
+@@ -435,3 +462,26 @@ export default function TerminalPointOfSale() {
+         </div>
+     );
+ }
++
++
++/**
++ * How many the next product adds. Tap to set it on the keypad. It goes back to
++ * one after one product. `floating` is the round phone version in the corner.
++ */
++function QtyButton({ qty, onClick, className = "", floating = false }) {
++    return (
++        <button
++            type="button"
++            onClick={onClick}
++            aria-label={`Quantity ${qty}. Tap to set how many the next product adds`}
++            className={`${
++                floating
++                    ? "h-14 w-14 rounded-2xl bg-slate-100 text-slate-950 shadow-lg ring-1 ring-black/10 active:scale-95"
++                    : "min-h-[48px] min-w-[64px] rounded-xl bg-slate-800 px-3 text-slate-100 hover:bg-slate-700"
++            } flex flex-col items-center justify-center ${className}`}
++        >
++            <span className="text-[10px] font-bold uppercase tracking-wider opacity-70">Qty</span>
++            <span className="text-xl font-black leading-none">×{qty}</span>
++        </button>
++    );
++}
+diff --git a/resources/js/Components/Shell/ThemeProvider.jsx b/resources/js/Components/Shell/ThemeProvider.jsx
+index 2d6e230..4c62abc 100644
+--- a/resources/js/Components/Shell/ThemeProvider.jsx
++++ b/resources/js/Components/Shell/ThemeProvider.jsx
+@@ -47,6 +47,8 @@ export function ThemeProvider({ children }) {
+             /* private mode: still works for this session */
+         }
+         setThemeState(next);
++        // The till listens for this so it follows the same light / dark choice.
++        window.dispatchEvent(new Event("terminal-theme-changed"));
+     }, []);
+ 
+     const value = useMemo(
+diff --git a/tests/js/ui/till.test.jsx b/tests/js/ui/till.test.jsx
+new file mode 100644
+index 0000000..8bc94c5
+--- /dev/null
++++ b/tests/js/ui/till.test.jsx
+@@ -0,0 +1,96 @@
++// The till's product grid and the quantity rules, plus the till compiling with
++// its new layout. One tap adds one item; the Qty keypad sets the next one only.
++
++import "fake-indexeddb/auto";
++import React, { useState } from "react";
++import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
++import ProductGrid from "@/Components/Sales/Partials/ProductGrid";
++import { ThemeProvider, useTheme } from "@/Components/Shell/ThemeProvider";
++
++const products = [
++    { id: "p-castle", name: "Castle Lager", selling_price: 2.6 },
++    { id: "p-chips", name: "Loaded Chips", selling_price: 4 },
++    { id: "p-shot", name: "Gin", selling_price: 2, bottle_specs: { bottle_selling_price: 40 } },
++];
++
++// Holds the quantity the way the till does, so the reset is tested for real.
++function Harness({ addToCart }) {
++    const [qty, setQty] = useState(1);
++    return (
++        <>
++            <div data-testid="qty">{qty}</div>
++            <ProductGrid
++                filteredProducts={products}
++                addToCart={addToCart}
++                activeColorClass="bg-blue-600"
++                quantity={qty}
++                onQuantityUsed={() => setQty(1)}
++            />
++            <button onClick={() => setQty(3)}>set-3</button>
++        </>
++    );
++}
++
++afterEach(cleanup);
++
++describe("product grid", () => {
++    it("one tap adds one of the product", () => {
++        const add = vi.fn();
++        render(<Harness addToCart={add} />);
++        fireEvent.click(screen.getByText("Castle Lager"));
++        expect(add).toHaveBeenCalledTimes(1);
++        expect(add).toHaveBeenCalledWith(products[0], { type: "unit" }, 1);
++    });
++
++    it("the quantity set in advance applies to the next product only", () => {
++        const add = vi.fn();
++        render(<Harness addToCart={add} />);
++        fireEvent.click(screen.getByText("set-3"));
++        fireEvent.click(screen.getByText("Castle Lager"));
++        expect(add).toHaveBeenLastCalledWith(products[0], { type: "unit" }, 3);
++        expect(screen.getByTestId("qty").textContent).toBe("1");
++        fireEvent.click(screen.getByText("Loaded Chips"));
++        expect(add).toHaveBeenLastCalledWith(products[1], { type: "unit" }, 1);
++    });
++
++    it("a sized product (bottle) opens the size choice instead of adding straight away", () => {
++        const add = vi.fn();
++        render(<Harness addToCart={add} />);
++        fireEvent.click(screen.getByText("Gin"));
++        expect(add).not.toHaveBeenCalled();
++        const dialog = screen.getByText("Shot").closest("div.fixed") || document.body;
++        expect(within(dialog).getByText("Double")).toBeTruthy();
++    });
++
++    it("every tile is a real touch target on a phone (at least 64px tall)", () => {
++        render(<Harness addToCart={() => {}} />);
++        const tile = screen.getByText("Castle Lager").closest("button");
++        expect(tile.className).toMatch(/min-h-\[64px\]/);
++        expect(tile.className).toMatch(/sm:min-h-\[84px\]/);
++        expect(tile.className).toMatch(/lg:min-h-\[96px\]/);
++    });
++});
++
++describe("theme switch tells the till", () => {
++    it("choosing a theme fires the event the till listens for", () => {
++        window.matchMedia = vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
++        localStorage.clear();
++        const heard = vi.fn();
++        window.addEventListener("terminal-theme-changed", heard);
++        const Btn = () => {
++            const { setTheme } = useTheme();
++            return <button onClick={() => setTheme("dark")}>go</button>;
++        };
++        render(<ThemeProvider><Btn /></ThemeProvider>);
++        fireEvent.click(screen.getByText("go"));
++        expect(heard).toHaveBeenCalled();
++        window.removeEventListener("terminal-theme-changed", heard);
++    });
++});
++
++describe("the till compiles and exports its component", () => {
++    it("loads", async () => {
++        const mod = await import("@/Components/Sales/TerminalPointOfSale");
++        expect(typeof mod.default).toBe("function");
++    });
++});

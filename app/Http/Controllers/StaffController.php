@@ -16,9 +16,6 @@ class StaffController extends Controller
 {
     use ManagesUsers;
 
-    /**
-     * Tenant roles only. System roles are managed by AdminUserController.
-     */
     private const ASSIGNABLE_ROLES = [
         'shop_manager',
         'manager',
@@ -29,10 +26,6 @@ class StaffController extends Controller
         'owner',
     ];
 
-    /**
-     * Which roles the authenticated tenant user may assign. Mirrors the
-     * frontend's StaffCreateForm::availableRoles exactly.
-     */
     private function assignableRolesFor(string $authRole): array
     {
         return match ($authRole) {
@@ -109,7 +102,7 @@ class StaffController extends Controller
             'password' => Hash::make($validated['password']),
             'role' => UserRole::from($request->role),
             'shop_id' => $request->shop_id,
-            'pin' => $request->pin, // hashed by the setPinAttribute mutator
+            'pin' => $request->pin,
             'email_verified_at' => now(),
         ]);
 
@@ -132,7 +125,6 @@ class StaffController extends Controller
             abort(403, 'You do not have permission to modify this staff member.');
         }
 
-        // Cannot touch a role at or above your own.
         $allowedRoles = $this->assignableRolesFor($authUser->role->value);
         if (!in_array($user->role->value, $allowedRoles, true)) {
             abort(403, 'You do not have permission to modify this staff member.');
@@ -163,6 +155,10 @@ class StaffController extends Controller
 
         $authUser = $request->user();
 
+        if ($user->id === $authUser->id) {
+            abort(403, 'You cannot reset your own PIN. Ask a manager.');
+        }
+
         if (!in_array($user->shop_id, $authUser->getAccessibleShopIds(), true)) {
             abort(403);
         }
@@ -189,6 +185,10 @@ class StaffController extends Controller
             'for' => $user->id,
             'shop_id' => $user->shop_id,
         ]);
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => "PIN reset for {$user->name}."]);
+        }
 
         return back()->with('success', "PIN reset for {$user->name}.");
     }

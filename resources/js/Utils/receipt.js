@@ -15,3 +15,16 @@ export const paymentTotals = (total, payment) => {
     }
     return totals;
 };
+
+/**
+ * The tax line for a slip. Prices are taken to include tax, so the tax is the
+ * part of the total that tax at this rate would be. Returns null when no tax
+ * rate is set, so slips show no tax line.
+ */
+export const taxNote = (total, rate) => {
+    const r = Number(rate);
+    const t = Number(total);
+    if (!Number.isFinite(r) || r <= 0 || !Number.isFinite(t)) return null;
+    const tax = (t * r) / (100 + r);
+    return `Includes tax ${r}%: $${tax.toFixed(2)}`;
+};

@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers\Sales;
 
+use App\Enums\InventoryItemType;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\OrderItem;
+use App\Models\Recipe;
 use App\Models\Table;
 use App\Models\Shift;
 use Illuminate\Http\Request;
@@ -25,7 +27,13 @@ class SyncOrdersController extends Controller
         $request->validate(['orders' => 'required|array']);
 
         try {
-            $this->validateShift($request->orders[0]['shift_id']);
+            if (empty($request->orders)) {
+                return response()->json(['message' => 'Orders synced successfully'], 200);
+            }
+
+            foreach ($request->orders as $orderData) {
+                $this->validateShift((string) ($orderData['shift_id'] ?? ''));
+            }
 
             return DB::transaction(function () use ($request) {
                 foreach ($request->orders as $orderData) {
@@ -70,7 +78,13 @@ class SyncOrdersController extends Controller
         $request->validate(['tables' => 'required|array']);
 
         try {
-            $this->validateShift($request->tables[0]['shift_id']);
+            if (empty($request->tables)) {
+                return response()->json(['message' => 'Tables synced successfully'], 200);
+            }
+
+            foreach ($request->tables as $tableData) {
+                $this->validateShift((string) ($tableData['shift_id'] ?? ''));
+            }
 
             return DB::transaction(function () use ($request) {
                 foreach ($request->tables as $tableData) {
@@ -110,19 +124,25 @@ class SyncOrdersController extends Controller
     /**
      * Persists a single order/table item and routes stock deduction.
      */
-    protected function persistOrderItem($parentId, $parentType, array $itemData): void
+    protected function persistOrderItem(int|string $parentId, string $parentType, array $itemData): void
     {
         // 1. Extract Metadata Type from payload
         $rawMetadata = $itemData['metadata'] ?? [];
         $metadata = is_array($rawMetadata) ? $rawMetadata : [];
         $typeValue = $metadata['type'] ?? (is_string($rawMetadata) ? $rawMetadata : 'unit');
 
-        // 2. Prepare attributes for OrderItem
+        // 2. Resolve product_id if a recipe ID or stale pre-reseed catalog ID was sent
+        $productId = $this->resolveProductId(
+            $itemData['product_id'] ?? null,
+            $itemData['name'] ?? null
+        );
+
+        // 3. Prepare attributes for OrderItem
         $attributes = [
             'id' => $itemData['id'] ?? null,
             'orderable_id' => $parentId,
             'orderable_type' => $parentType,
-            'product_id' => $itemData['product_id'] ?? null,
+            'product_id' => $productId,
             'name' => $itemData['name'] ?? null,
             'quantity' => $itemData['quantity'] ?? 0,
             'unit_price' => $itemData['unit_price'] ?? 0,
@@ -160,6 +180,43 @@ class SyncOrdersController extends Controller
         }
     }
 
+    /**
+     * Ensure product_id points to a real products.id row. If the client sent a
+     * recipe.id or a stale product_id from an older seeded catalog, resolve it
+     * to the shop's current product by recipe lookup or exact product name.
+     */
+    private function resolveProductId(?string $productId, ?string $name): ?string
+    {
+        if (!$productId || Product::whereKey($productId)->exists()) {
+            return $productId;
+        }
+
+        $shopId = Auth::user()?->shop_id;
+        if (!$shopId) {
+            return $productId;
+        }
+
+        $recipe = Recipe::where('id', $productId)
+            ->where('shop_id', $shopId)
+            ->first();
+        if ($recipe && $recipe->product_id) {
+            Log::info("Resolved recipe ID {$productId} to product ID {$recipe->product_id}.");
+            return $recipe->product_id;
+        }
+
+        if ($name) {
+            $byName = Product::where('shop_id', $shopId)
+                ->where('name', $name)
+                ->value('id');
+            if ($byName) {
+                Log::warning("Resolved stale product ID {$productId} ('{$name}') to {$byName}.");
+                return $byName;
+            }
+        }
+
+        return $productId;
+    }
+
     private function snapshotUnitCost(OrderItem $item): void
     {
         $product = Product::with(['costDetails', 'recipe.ingredients.ingredientProduct.costDetails'])
@@ -172,11 +229,15 @@ class SyncOrdersController extends Controller
         $recipeService = app(RecipeDeductionService::class);
         $recipeCost = $recipeService->costForProduct($product);
 
-        // Recipe products: cost = recipe sum. Non-recipe: product unit cost
-        // (or cost_price for bottles), exactly as AuditController does today.
-        $unitCost = $recipeCost !== null
-            ? $recipeCost
-            : (float) ($product->costDetails->unit_cost ?? $product->cost_price ?? 0);
+        // Recipe products: cost = recipe sum. Non-recipe: full bottle sales
+        // snapshot bottle cost_price, while units/shots snapshot unit_cost.
+        if ($recipeCost !== null) {
+            $unitCost = $recipeCost;
+        } elseif ($item->metadata === InventoryItemType::BOTTLE) {
+            $unitCost = (float) ($product->cost_price ?? $product->costDetails->unit_cost ?? 0);
+        } else {
+            $unitCost = (float) ($product->costDetails->unit_cost ?? $product->cost_price ?? 0);
+        }
 
         $item->update(['unit_cost_at_sale' => $unitCost]);
     }

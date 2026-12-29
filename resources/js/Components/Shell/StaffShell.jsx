@@ -25,6 +25,7 @@ import {
     Users,
     BookOpen,
     ShieldCheck,
+    MonitorSmartphone,
     LayoutGrid,
 } from "lucide-react";
 import { useTheme } from "./ThemeProvider";
@@ -43,6 +44,7 @@ const ICONS = {
     staff: Users,
     recipes: BookOpen,
     audit: ShieldCheck,
+    devices: MonitorSmartphone,
 };
 
 const ShellContext = createContext({

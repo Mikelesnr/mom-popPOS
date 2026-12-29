@@ -180,6 +180,29 @@ class StockAndWasteTest extends TestCase
         $this->assertEqualsWithDelta(24.0, (float) $beer->stock->fresh()->quantity_on_hand, 0.001);
         $this->assertEqualsWithDelta(60.0, (float) $whisky->stock->fresh()->quantity_on_hand, 0.001);
         $this->assertEqualsWithDelta(5.0, (float) $foreignProduct->stock->fresh()->quantity_on_hand, 0.001);
+
+        // Fractional unit additions (e.g. 1.5kg ingredient) should preserve decimals
+        $singleUnit = Unit::create(['name' => 'Single', 'conversion_rate' => 1, 'type' => UnitType::UNIT]);
+        $potatoes = Product::create([
+            'shop_id' => $f['shop']->id,
+            'category_id' => $f['cat']->id,
+            'unit_id' => $singleUnit->id,
+            'name' => 'Potatoes 1kg',
+            'cost_price' => 1.20,
+            'selling_price' => 0,
+        ]);
+        Stock::create(['product_id' => $potatoes->id, 'quantity_on_hand' => 0, 'count' => 0]);
+
+        $this->actingAs($f['manager'])
+            ->putJson('/stock/add-stock/', [
+                'updates' => [
+                    ['product_id' => $potatoes->id, 'added_quantity' => 1.5],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('synced_count', 1);
+
+        $this->assertEqualsWithDelta(1.5, (float) $potatoes->stock->fresh()->quantity_on_hand, 0.001);
     }
 
     public function test_reconcile_records_variances_only_for_mismatched_counts(): void

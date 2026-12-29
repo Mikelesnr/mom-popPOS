@@ -22,6 +22,9 @@ import {
     deleteStockAddLocal,
 } from "@/Utils/db";
 
+const isRecipeProduct = (p) =>
+    Boolean(p?.recipe || p?.is_recipe || p?.recipe_id);
+
 export default function AddStockWorksheet() {
     // 1. Get auth context to find active shop_id internally
     const { auth } = usePage().props;
@@ -49,8 +52,6 @@ export default function AddStockWorksheet() {
         return new Set(pendingAdds.map((p) => p.product_id));
     }, [pendingAdds]);
 
-    // -----------------------------------------------------------------
-
     // UI State
     const [searchTerm, setSearchTerm] = useState("");
     const [expandedCategories, setExpandedCategories] = useState(
@@ -59,46 +60,41 @@ export default function AddStockWorksheet() {
     const [isSyncing, setIsSyncing] = useState(false);
 
     // Sync state when the catalog actually loads from Dexie
-    React.useEffect(() => {
+    useEffect(() => {
         if (dexie_catalogue?.menu) {
             setExpandedCategories(dexie_catalogue.menu.map((cat) => cat.id));
         }
     }, [dexie_catalogue]);
 
-    // 5. Memoized Catalog Processing (Sorting A-Z)
+    // 5. Memoized Catalog Processing (Exclude recipes, drop empty categories, sort A-Z)
     const { categories, processedMenu } = useMemo(() => {
         if (!dexie_catalogue || !dexie_catalogue.menu) {
             return { categories: [], processedMenu: [] };
         }
 
-        // Create deep copy and sort categories alphabetically
-        const categoryList = dexie_catalogue.menu
-            .map((cat) => ({
-                id: cat.id,
-                name: cat.name,
-                slug: cat.slug,
-            }))
+        const sortedAndProcessedMenu = dexie_catalogue.menu
+            .map((originalCat) => {
+                const stockableProducts = (originalCat.products || [])
+                    .filter((p) => !isRecipeProduct(p))
+                    .sort((a, b) => a.name.localeCompare(b.name));
+
+                return {
+                    ...originalCat,
+                    products: stockableProducts.map((p) => ({
+                        ...p,
+                        // Ensure shop_id is attached to product object for db.js utilities if needed
+                        shop_id: dexie_catalogue.shop_id,
+                    })),
+                };
+            })
+            .filter((cat) => cat.products.length > 0)
             .sort((a, b) => a.name.localeCompare(b.name));
 
-        // Process menu: Sort products A-Z within categories
-        const sortedAndProcessedMenu = categoryList.map((catInfo) => {
-            const originalCat = dexie_catalogue.menu.find(
-                (c) => c.id === catInfo.id,
-            );
-
-            const sortedProducts = [...(originalCat.products || [])].sort(
-                (a, b) => a.name.localeCompare(b.name),
-            );
-
-            return {
-                ...originalCat,
-                products: sortedProducts.map((p) => ({
-                    ...p,
-                    // Ensure shop_id is attached to product object for db.js utilities if needed
-                    shop_id: dexie_catalogue.shop_id,
-                })),
-            };
-        });
+        const categoryList = sortedAndProcessedMenu.map((cat) => ({
+            id: cat.id,
+            name: cat.name,
+            slug: cat.slug,
+        }));
 
         return {
             categories: categoryList,

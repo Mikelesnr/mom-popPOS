@@ -54,26 +54,23 @@ class LiquorDeductionService implements InventoryDeductionServiceInterface
                 break;
 
             case 'bottle':
-                // Complex: Calculate based on DB configuration
-
-                if (!$product->bottle || !$product->unit || !$product->shop->shotSize) {
-                    Log::error("Sold as 'bottle' but missing configuration for product ID: {$product->id}. Deduction failed.");
+                if (!$product->bottle) {
+                    Log::error("Sold as 'bottle' but missing bottle configuration for product ID: {$product->id}. Deduction failed.");
                     return;
                 }
 
-                // 1. Bottle's Volume (fetched from Units table conversion_rate, stored in ml)
-                $bottleVolumeMl = (float) $product->unit->conversion_rate;
+                // Prefer bottle capacity_ml (matching StockController::bulkUpdateStock & ShotCounter)
+                // and fall back to unit conversion_rate if capacity_ml is unset.
+                $bottleVolumeMl = (float) ($product->bottle->capacity_ml ?: ($product->unit?->conversion_rate ?? 0));
 
-                // 2. Shop's Standard Pour Size (fetched from ShotSize table, actual value size_ml)
-                $shotSizeMl = (float) $product->shop->shotSize->size_ml;
+                // Use the shop's configured shot size, falling back to the 25ml standard.
+                $shotSizeMl = (float) ($product->shop?->shotSize?->size_ml ?? 25.0);
 
                 if ($shotSizeMl <= 0 || $bottleVolumeMl <= 0) {
                     Log::error("Invalid configuration for bottle ID {$product->bottle->id}. Vol: {$bottleVolumeMl}, ShotSize: {$shotSizeMl}.");
                     return;
                 }
 
-                // 3. Calculate shots per bottle using your singleton
-                // Math: (Bottle Volume ML) / (Shop Shot Size ML)
                 $shotsPerBottle = $this->converter->convertToShots($bottleVolumeMl, $shotSizeMl);
 
                 if ($shotsPerBottle <= 0) {
@@ -81,7 +78,6 @@ class LiquorDeductionService implements InventoryDeductionServiceInterface
                     return;
                 }
 
-                // 4. Total deduction = (Shots per bottle) x (Number of bottles sold)
                 $deductionInBaseUnits = (float) $shotsPerBottle * $quantitySold;
                 break;
 

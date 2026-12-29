@@ -13,6 +13,7 @@ vi.mock("@/Layouts/AuthenticatedLayout", async () => {
     return { default: ({ children }) => React.createElement("div", { "data-testid": "original-layout" }, children) };
 });
 vi.mock("@/Pages/Dashboards/Admin", () => ({ default: () => "ADMIN-DASHBOARD" }));
+vi.mock("@/Pages/Dashboards/Technician", () => ({ default: () => "TECHNICIAN-DASHBOARD" }));
 vi.mock("@/Pages/Dashboards/Owner", () => ({ default: () => "OWNER-DASHBOARD" }));
 vi.mock("@/Pages/Dashboards/ShopManager", () => ({ default: () => "SHOP-MANAGER-DASHBOARD" }));
 vi.mock("@/Pages/Dashboards/Manger", () => ({ default: () => "MANAGER-DASHBOARD" }));
@@ -68,6 +69,7 @@ describe("everyone else keeps the original layout", () => {
         ["owner", "OWNER-DASHBOARD", null],
         ["admin", "ADMIN-DASHBOARD", null],
         ["system_staff", "ADMIN-DASHBOARD", null],
+        ["system_technician", "TECHNICIAN-DASHBOARD", null],
     ])("%s", (role, screenText, shop) => {
         mount(role, shop);
         expect(screen.getByTestId("original-layout")).toBeTruthy();

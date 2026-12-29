@@ -1,0 +1,36 @@
+diff --git a/resources/js/Components/Sales/CheckoutOrderButton.jsx b/resources/js/Components/Sales/CheckoutOrderButton.jsx
+index ea261c0..8bc1a69 100644
+--- a/resources/js/Components/Sales/CheckoutOrderButton.jsx
++++ b/resources/js/Components/Sales/CheckoutOrderButton.jsx
+@@ -98,8 +98,7 @@ export default function CheckoutOrderButton({
+             <button
+                 disabled={cart.length === 0}
+                 onClick={() => setShowPayment(true)}
+-                // Assuming you have classes defined in parent or TicketCart
+-                className={/* Your Button Classes */ "w-full ..."}
++                className="w-full min-h-[48px] bg-[#14352E] text-white hover:bg-[#0f2921] font-bold py-3 px-4 rounded-xl transition-all shadow disabled:bg-stone-300 disabled:text-stone-500 disabled:shadow-none text-sm md:text-base active:scale-[0.98]"
+             >
+                 Fast Sale (${cartTotal.toFixed(2)})
+             </button>
+diff --git a/tests/js/ui/fastSaleStyle.test.jsx b/tests/js/ui/fastSaleStyle.test.jsx
+new file mode 100644
+index 0000000..6027609
+--- /dev/null
++++ b/tests/js/ui/fastSaleStyle.test.jsx
+@@ -0,0 +1,16 @@
++// The Fast Sale button is styled like the other checkout buttons (it had a placeholder class).
++import React from "react";
++import { render, screen, cleanup } from "@testing-library/react";
++import CheckoutOrderButton from "@/Components/Sales/CheckoutOrderButton";
++
++afterEach(cleanup);
++
++describe("Fast Sale button", () => {
++    it("has real styling and no placeholder class", () => {
++        render(<CheckoutOrderButton cart={[{ subtotal: 2 }]} auth={{ user: { id: "u", name: "T", shop_id: "s" } }} onClearCart={() => {}} cartTotal={2} />);
++        const btn = screen.getByText(/^Fast Sale/);
++        expect(btn.className).toMatch(/bg-\[#14352E\]/);
++        expect(btn.className).toMatch(/rounded-xl/);
++        expect(btn.className).not.toMatch(/\.\.\./);
++    });
++});

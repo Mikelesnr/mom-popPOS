@@ -17,9 +17,14 @@ class CategoryMenuResource extends JsonResource
             'is_bar' => (bool) $this->is_bar,
             'products' => $this->products->map(fn($p) => [
                 'id' => $p->id,
+                'category_id' => $p->category_id,
+                'unit_id' => $p->unit_id,
                 'name' => $p->name,
+                'cost_price' => (float) $p->cost_price,
                 'selling_price' => (float) $p->selling_price,
+                'is_perishable' => (bool) $p->is_perishable,
                 'is_sellable' => (bool) $p->is_sellable,
+                'is_bottle' => $p->bottle !== null,
                 'bottle_specs' => $p->bottle ? [
                     'is_weighable' => (bool) $p->bottle->is_weighable,
                     'capacity_ml' => (int) $p->bottle->capacity_ml,

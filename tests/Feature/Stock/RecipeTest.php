@@ -108,6 +108,7 @@ class RecipeTest extends TestCase
             'id' => $productId,
             'name' => 'Classic Mojito',
             'selling_price' => 8.50,
+            'is_sellable' => false,
         ]);
 
         // Delete unused recipe removes both recipe and pseudo-product

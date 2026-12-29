@@ -26,6 +26,7 @@ class Shop extends Model
         'longitude',
         'allowed_radius',
         'auto_print_receipts',
+        'tax_rate',
     ];
 
     /**
@@ -88,5 +89,10 @@ class Shop extends Model
     public function license(): HasOne
     {
         return $this->hasOne(ShopLicense::class, 'shop_id');
+    }
+
+    public function licenseEvents(): HasMany
+    {
+        return $this->hasMany(AdminLicenseEvent::class, 'shop_id');
     }
 }

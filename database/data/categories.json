@@ -56,27 +56,12 @@
   },
   {
     "id": "88888888-8888-4000-c000-000000000012",
-    "name": "Steaks",
-    "slug": "steaks"
-  },
-  {
-    "id": "88888888-8888-4000-c000-000000000013",
-    "name": "Desserts",
-    "slug": "desserts"
+    "name": "Meat",
+    "slug": "meat"
   },
   {
     "id": "88888888-8888-4000-c000-000000000014",
-    "name": "Groceries",
-    "slug": "groceries"
-  },
-  {
-    "id": "88888888-8888-4000-c000-000000000016",
-    "name": "Bakery",
-    "slug": "bakery"
-  },
-  {
-    "id": "88888888-8888-4000-c000-000000000018",
-    "name": "Confectionery",
-    "slug": "confectionery"
+    "name": "Sides",
+    "slug": "sides"
   }
 ]

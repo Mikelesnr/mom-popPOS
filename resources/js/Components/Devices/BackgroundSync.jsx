@@ -28,6 +28,7 @@ export default function BackgroundSync() {
             onResult: (r) => {
                 if (r.ran) {
                     localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
+                    localStorage.setItem("terminal_last_sync", new Date().toISOString());
                     window.dispatchEvent(
                         new CustomEvent("terminal:background-synced", { detail: r.synced }),
                     );

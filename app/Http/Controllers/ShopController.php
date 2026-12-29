@@ -18,7 +18,6 @@ use Illuminate\Support\Facades\Hash;
 use App\Mail\OwnerInvitationMail;
 use Illuminate\Support\Facades\Mail;
 
-
 class ShopController extends Controller
 {
     public function store(Request $request)
@@ -49,7 +48,6 @@ class ShopController extends Controller
             'allowed_radius' => $validated['allowed_radius'] ?? 100,
         ]);
 
-        // Conditionally create ShotSize for Bar/Restobar
         if (in_array($validated['shop_type'], [ShopType::BAR->value, ShopType::RESTOBAR->value], true)) {
             ShotSize::create([
                 'shop_id' => $shop->id,
@@ -78,10 +76,23 @@ class ShopController extends Controller
         return back()->with('success', 'Shot size updated.');
     }
 
-    /**
-     * Shop-wide print behaviour. Authorization lives in routes/shops.php
-     * (managers, shop managers and the owner of this shop).
-     */
+    public function updateTax(Request $request, Shop $shop)
+    {
+        Gate::authorize('management', $shop->id);
+
+        $validated = $request->validate([
+            'tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
+        ]);
+
+        $shop->update(['tax_rate' => $validated['tax_rate'] ?? null]);
+        ShopPrintSettings::forget($shop->id);
+
+        $freshRate = $shop->fresh()->tax_rate;
+        $formatted = !is_null($freshRate) ? number_format((float) $freshRate, 2, '.', '') : null;
+
+        return response()->json(['tax_rate' => $formatted]);
+    }
+
     public function updatePrintSettings(Request $request, Shop $shop)
     {
         $validated = $request->validate([
@@ -125,7 +136,7 @@ class ShopController extends Controller
                 if ($user->shopsOwned()->where('shops.id', $shop->id)->exists()) {
                     abort(422, 'This person already owns this shop.');
                 }
-                $tempPassword = null; // existing user keeps their password
+                $tempPassword = null;
             } else {
                 $tempPassword = $this->generateTempPassword();
 
@@ -161,7 +172,6 @@ class ShopController extends Controller
 
     private function generateTempPassword(int $length = 16): string
     {
-        // No ambiguous characters (0/O, 1/l/I) so it's easy to type from an email.
         $alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
         $out = '';
         $max = strlen($alphabet) - 1;
@@ -182,13 +192,11 @@ class ShopController extends Controller
             abort(404, 'This person is not an owner of this shop.');
         }
 
-        // Don't remove the last owner.
         $ownerCount = $shop->owners()->count();
         if ($ownerCount <= 1) {
             abort(422, 'You cannot remove the last owner of a shop. Add another owner first.');
         }
 
-        // Don't let an owner remove themselves.
         if ($user->id === $authUser->id) {
             abort(422, 'You cannot remove yourself as an owner. Ask another owner to do it, or add a second owner first.');
         }

@@ -23,9 +23,9 @@ use Illuminate\Support\Facades\Auth;
 class StockController extends Controller
 {
 
-    protected $unitUpdater;
-    protected $bottleUpdater;
-    protected $converter;
+    protected ProductUpdater $unitUpdater;
+    protected BottleProductUpdater $bottleUpdater;
+    protected InventoryConverter $converter;
 
     /**
      * Inject the converter service via the controller constructor.
@@ -73,7 +73,7 @@ class StockController extends Controller
                         'bottle.bottle_selling_price' => 'nullable|numeric',
                     ]);
                 } catch (ValidationException $e) {
-                    \Log::warning('Validation failed in store()', [
+                    Log::warning('Validation failed in store()', [
                         'errors' => $e->errors(),
                         'input' => $request->all(),
                     ]);
@@ -83,9 +83,8 @@ class StockController extends Controller
                         ->withInput();
                 }
 
-                \Log::info('Store: Bottle product validation passed', ['validated' => $validated]);
+                Log::info('Store: Bottle product validation passed', ['validated' => $validated]);
                 $bottleCreator->create($validated, $shopId);
-
             } else {
                 try {
                     $validated = $request->validate([
@@ -102,7 +101,7 @@ class StockController extends Controller
                         'is_bottle' => 'required|boolean',
                     ]);
                 } catch (ValidationException $e) {
-                    \Log::warning('Validation failed in store()', [
+                    Log::warning('Validation failed in store()', [
                         'errors' => $e->errors(),
                         'input' => $request->all(),
                     ]);
@@ -112,26 +111,23 @@ class StockController extends Controller
                         ->withInput();
                 }
 
-                \Log::info('Store: Unit product validation passed', ['validated' => $validated]);
+                Log::info('Store: Unit product validation passed', ['validated' => $validated]);
                 $unitCreator->create($validated, $shopId);
             }
 
             return redirect()->back()->with('message', 'Product created successfully');
-
         } catch (ValidationException $e) {
-            \Log::warning('Store: Validation failed', ['errors' => $e->errors()]);
+            Log::warning('Store: Validation failed', ['errors' => $e->errors()]);
             return redirect()->back()->withErrors($e->errors())->withInput();
-
         } catch (QueryException $e) {
-            \Log::error('Store: Database error', [
+            Log::error('Store: Database error', [
                 'message' => $e->getMessage(),
                 'sql' => $e->getSql(),
                 'bindings' => $e->getBindings(),
             ]);
             return redirect()->back()->with('error', 'Database error: ' . $e->getMessage());
-
         } catch (\Throwable $e) {
-            \Log::error('Store: Unexpected error', [
+            Log::error('Store: Unexpected error', [
                 'message' => $e->getMessage(),
                 'trace' => $e->getTraceAsString(),
             ]);
@@ -167,9 +163,8 @@ class StockController extends Controller
                 'bottle.bottle_selling_price' => 'nullable|numeric',
             ]);
 
-            \Log::info('Update: Bottle product validation passed', ['validated' => $validated]);
+            Log::info('Update: Bottle product validation passed', ['validated' => $validated]);
             $bottleUpdater->update($product, $validated);
-
         } else {
             // Unit-specific validation
             $validated = $request->validate([
@@ -182,7 +177,7 @@ class StockController extends Controller
                 'is_bottle' => 'required|boolean',
             ]);
 
-            \Log::info('Update: Unit product validation passed', ['validated' => $validated]);
+            Log::info('Update: Unit product validation passed', ['validated' => $validated]);
             $unitUpdater->update($product, $validated);
         }
 
@@ -295,7 +290,7 @@ class StockController extends Controller
     /**
      * Discontinue a product by deleting its stock tracking.
      */
-    public function destroy($id)
+    public function destroy(string $id)
     {
         $stock = Stock::findOrFail($id);
         $stock->delete();
@@ -377,7 +372,7 @@ class StockController extends Controller
                 if ($isBottle) {
                     // --- PATH B: LIQUOR BOTTLES ---
                     $bottleVolumeMl = (float) $product->bottle->capacity_ml;
-                    $shotSizeMl = (float) ($product->shop->shotSize->size_ml ?? 30.0);
+                    $shotSizeMl = (float) ($product->shop->shotSize->size_ml ?? 25.0);
 
                     if ($bottleVolumeMl <= 0 || $shotSizeMl <= 0) {
                         Log::error("Stock Entry Failed: Invalid bottle configuration for Product {$productId}.");
@@ -389,7 +384,6 @@ class StockController extends Controller
                     $totalBaseUnitsToAdd = (int) round($quantityEntered * $shotsPerBottle);
 
                     Log::info("Bulk Sync: Added {$quantityEntered} bottles of '{$product->name}'. Calculated {$totalBaseUnitsToAdd} shots.");
-
                 } else {
                     // --- PATH A: STANDARD UNITS (Packs) ---
                     $itemsPerPack = (float) $unit->conversion_rate;
@@ -400,7 +394,7 @@ class StockController extends Controller
                         continue;
                     }
 
-                    $totalBaseUnitsToAdd = (int) round($quantityEntered * $itemsPerPack);
+                    $totalBaseUnitsToAdd = round($quantityEntered * $itemsPerPack, 3);
 
                     Log::info("Bulk Sync: Added {$quantityEntered} packs of '{$product->name}'. Calculated {$totalBaseUnitsToAdd} units.");
                 }
@@ -459,7 +453,6 @@ class StockController extends Controller
                 'synced_count' => $processedCount,
                 'errors' => $errors,
             ], 200);
-
         } catch (\Exception $e) {
             // 8. Rollback on failure
             DB::rollBack();
@@ -470,5 +463,4 @@ class StockController extends Controller
             ], 500);
         }
     }
-
 }

@@ -47,6 +47,8 @@ export function ThemeProvider({ children }) {
             /* private mode: still works for this session */
         }
         setThemeState(next);
+        // The till listens for this so it follows the same light / dark choice.
+        window.dispatchEvent(new Event("terminal-theme-changed"));
     }, []);
 
     const value = useMemo(

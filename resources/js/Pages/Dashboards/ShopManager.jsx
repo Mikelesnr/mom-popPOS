@@ -12,6 +12,7 @@ import AllTables from "@/Components/Sales/ALLTables";
 import AuditComponent from "@/Components/Audit/AuditComponent";
 import RecipesManager from "@/Components/Stock/RecipesManager";
 import StaffList from "@/Components/Shop/StaffList";
+import DevicesManager from "@/Components/Devices/DevicesManager";
 
 const NAV_ITEMS = [
     { key: "pos", label: "POS Terminal" },
@@ -24,6 +25,7 @@ const NAV_ITEMS = [
     { key: "cashup", label: "Cashup" },
     { key: "expense", label: "Expenses" },
     { key: "staff", label: "Staff" },
+    { key: "devices", label: "Devices" },
     { key: "audit", label: "Audit" },
     { key: "recipes", label: "Recipes" },
 ];
@@ -67,6 +69,7 @@ export default function ShopManager({ auth }) {
                 {view === "cashup" && <Cashup />}
                 {view === "expense" && <ExpenseManager />}
                 {view === "tables" && <AllTables />}
+                {view === "devices" && <DevicesManager />}
                 {view === "audit" && <AuditComponent shopId={shopId} />}
                 {view === "staff" && (
                     <StaffList

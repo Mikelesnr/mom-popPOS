@@ -1,0 +1,1907 @@
+diff --git a/dev_docs/staff_shell.md b/dev_docs/staff_shell.md
+index f98c8ab..a232a58 100644
+--- a/dev_docs/staff_shell.md
++++ b/dev_docs/staff_shell.md
+@@ -50,3 +50,18 @@ ## Tests
+ 
+ `tests/js/ui/theme.test.jsx`, `shell.test.jsx`, `dashboards.test.jsx` and
+ `dashboardPage.test.jsx`.
++
++## The till (Batch 4)
++
++- **Phones (under 768 px wide):** products fill the screen. The ticket is a bar at
++  the bottom showing the item count and total; tap it to expand the ticket. The
++  ticket never opens by itself. "View open tables" and the quantity button float in
++  the top right.
++- **Tablets and up (768 px and wider, including landscape phones):** products and
++  ticket side by side, with a normal "View My Open Tables" button.
++- **Quantity:** one tap adds one of the product. Tap the Qty button to set how many
++  the next product adds on the keypad; it goes back to one after that product.
++  Sized products (bottles) still open the shot / double / bottle choice first.
++- **Product tiles** are 64 px tall or more on phones, and grow with the screen.
++- **Theme:** the till follows the light / dark choice made in the navigation. The
++  choice fires `terminal-theme-changed`, which the till listens for.
+diff --git a/resources/js/Components/Devices/DeviceSyncProvider.jsx b/resources/js/Components/Devices/DeviceSyncProvider.jsx
+index 89cb1d2..a32b2e6 100644
+--- a/resources/js/Components/Devices/DeviceSyncProvider.jsx
++++ b/resources/js/Components/Devices/DeviceSyncProvider.jsx
+@@ -33,6 +33,7 @@ const NO_SETTINGS = {
+ // What components get when there is no shop (owners, admins) or no provider.
+ const INERT = {
+     enabled: false,
++    shopName: "",
+     peers: [],
+     printers: [],
+     routes: { bill: "" },
+@@ -187,7 +188,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
+         (props) => ({
+             template: "bill",
+             title: props.title || "Bill",
+-            props: { shopName: shopName || "Mom&Pop POS", ...props },
++            props: { shopName: shopName || "", ...props },
+         }),
+         [shopName],
+     );
+@@ -284,7 +285,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
+                 template: "kitchen",
+                 title: `Kitchen ${tableName || (orderNo ? `order ${orderNo}` : "")}`.trim(),
+                 props: {
+-                    shopName: shopName || "Mom&Pop POS",
++                    shopName: shopName || "",
+                     tableName: tableName || null,
+                     orderNo: orderNo ?? null,
+                     staff: userName,
+@@ -358,7 +359,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
+                 template: "bar",
+                 title: `Bar ${tableName || (orderNo ? `order ${orderNo}` : "")}`.trim(),
+                 props: {
+-                    shopName: shopName || "Mom&Pop POS",
++                    shopName: shopName || "",
+                     tableName: tableName || null,
+                     orderNo: orderNo ?? null,
+                     staff: userName,
+@@ -436,6 +437,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
+     const value = useMemo(
+         () => ({
+             enabled: true,
++            shopName,
+             deviceId: snap.deviceId,
+             deviceName: snap.name,
+             canPrint: snap.canPrint,
+diff --git a/resources/js/Components/Sales/BillTemplate.jsx b/resources/js/Components/Sales/BillTemplate.jsx
+index 9befce8..9212f05 100644
+--- a/resources/js/Components/Sales/BillTemplate.jsx
++++ b/resources/js/Components/Sales/BillTemplate.jsx
+@@ -1,4 +1,4 @@
+-import RecieptLogo from "../RecieptLogo";
++import { SlipHeader, SlipFooter } from "../Shared/SlipParts";
+ 
+ const money = (value) => `$${Number(value || 0).toFixed(2)}`;
+ 
+@@ -12,9 +12,7 @@ export const BillTemplate = ({
+     totals,
+ }) => (
+     <div className="receipt-print p-8 max-w-sm mx-auto bg-white text-black font-mono text-sm border border-black">
+-        <h1 className="text-center font-bold text-xl uppercase mb-2">
+-            {shopName}
+-        </h1>
++        <SlipHeader shopName={shopName} />
+         <h2 className="text-center font-bold text-lg mb-4">{title}</h2>
+ 
+         <div className="space-y-1 mb-4">
+@@ -48,9 +46,6 @@ export const BillTemplate = ({
+             ))}
+         </div>
+ 
+-        {/* Footer: Dynamic Logo */}
+-        <div className="mt-8 flex justify-center">
+-            <RecieptLogo className="h-12 w-12 text-black" />
+-        </div>
++        <SlipFooter />
+     </div>
+ );
+diff --git a/resources/js/Components/Sales/KitchenTicket.jsx b/resources/js/Components/Sales/KitchenTicket.jsx
+index 7b36a40..320021a 100644
+--- a/resources/js/Components/Sales/KitchenTicket.jsx
++++ b/resources/js/Components/Sales/KitchenTicket.jsx
+@@ -1,3 +1,5 @@
++import { SlipHeader, SlipFooter } from "../Shared/SlipParts";
++
+ // Kitchen and bar ticket: big, no prices, easy to read from a distance.
+ // Shows who rang it up and which table or order it is for. The same layout is
+ // used for both stations; `station` is the name printed at the top.
+@@ -18,9 +20,7 @@ export const KitchenTicket = ({
+ 
+     return (
+         <div className="receipt-print p-6 max-w-sm mx-auto bg-white text-black font-mono">
+-            <p className="text-center text-xs uppercase tracking-widest">
+-                {shopName}
+-            </p>
++            <SlipHeader shopName={shopName} className="text-sm tracking-widest mb-1" />
+             <p className="text-center text-sm font-black tracking-widest mt-1">
+                 {station}
+             </p>
+@@ -54,6 +54,8 @@ export const KitchenTicket = ({
+             </div>
+ 
+             <hr className="my-3 border-black" />
++
++            <SlipFooter />
+         </div>
+     );
+ };
+diff --git a/resources/js/Components/Sales/Partials/ProductGrid.jsx b/resources/js/Components/Sales/Partials/ProductGrid.jsx
+index 735be09..91ac7c6 100644
+--- a/resources/js/Components/Sales/Partials/ProductGrid.jsx
++++ b/resources/js/Components/Sales/Partials/ProductGrid.jsx
+@@ -1,151 +1,58 @@
++// ProductGrid.jsx
++//
++// One tap adds the product: one of it, or the quantity chosen with the Qty button
++// (see TerminalPointOfSale). Products that come in sizes (shot, double, bottle)
++// still open the size choice first.
+ import React, { useState } from "react";
+ import BottleOptionModal from "@/Components/Sales/Partials/BottleOptionModal";
+-import { NumericKeypad } from "@/Components/Shared/NumericKeypad";
+ 
+ export default function ProductGrid({
+     filteredProducts,
+-    shotSizes,
+     addToCart,
+     activeColorClass,
+-    terminalTheme = "dark",
++    quantity = 1,
++    onQuantityUsed = () => {},
+ }) {
+     const [selectedProduct, setSelectedProduct] = useState(null);
+     const [isModalOpen, setIsModalOpen] = useState(false);
+-    const [isKeypadOpen, setIsKeypadOpen] = useState(false);
+ 
+     const handleProductClick = (product) => {
+-        setSelectedProduct(product);
+         if (product.bottle_specs) {
++            setSelectedProduct(product);
+             setIsModalOpen(true);
+-        } else {
+-            setIsKeypadOpen(true);
++            return;
+         }
+-    };
+-
+-    const handleUnitConfirm = (qty) => {
+-        if (qty > 0) {
+-            addToCart(selectedProduct, { type: "unit" }, qty);
+-        }
+-        setIsKeypadOpen(false);
+-    };
+-
+-    // Calculate item specific classes per theme
+-    const getButtonThemeClasses = (isEven) => {
+-        switch (terminalTheme) {
+-            case "light":
+-                return isEven
+-                    ? "bg-blue-100 hover:bg-blue-200 text-blue-950 border-blue-300 active:bg-blue-300 shadow-sm"
+-                    : "bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border-emerald-300 active:bg-emerald-300 shadow-sm";
+-            case "terminal":
+-                return isEven
+-                    ? "bg-black text-green-400 border-green-500/80 hover:bg-green-950/70 active:bg-green-800 font-mono"
+-                    : "bg-zinc-900 text-green-300 border-green-600/60 hover:bg-green-950/70 active:bg-green-800 font-mono";
+-            case "retro":
+-                return isEven
+-                    ? "bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-300 active:bg-amber-300"
+-                    : "bg-orange-100 hover:bg-orange-200 text-amber-950 border-orange-300 active:bg-orange-300";
+-            case "emerald":
+-                return isEven
+-                    ? "bg-emerald-800 hover:bg-emerald-700 text-emerald-100 border-emerald-500 active:bg-emerald-500"
+-                    : "bg-teal-800 hover:bg-teal-700 text-teal-100 border-teal-500 active:bg-teal-500";
+-            case "indigo":
+-                return isEven
+-                    ? "bg-indigo-800 hover:bg-indigo-700 text-indigo-100 border-indigo-500 active:bg-indigo-500"
+-                    : "bg-violet-800 hover:bg-violet-700 text-violet-100 border-violet-500 active:bg-violet-500";
+-            case "dark":
+-            default:
+-                return isEven
+-                    ? "bg-indigo-900 text-indigo-100 border-indigo-700 hover:bg-indigo-700 active:bg-indigo-600"
+-                    : "bg-emerald-900 text-emerald-100 border-emerald-700 hover:bg-emerald-700 active:bg-emerald-600";
+-        }
+-    };
+-
+-    // Modal wrapper themes
+-    const modalThemeStyles = {
+-        light: {
+-            bg: "bg-white border border-slate-200",
+-            text: "text-slate-900",
+-            cancelBtn: "text-slate-500 hover:text-slate-700 hover:bg-slate-100",
+-        },
+-        terminal: {
+-            bg: "bg-zinc-950 border border-green-800/80 font-mono",
+-            text: "text-green-400",
+-            cancelBtn: "text-red-400 hover:text-red-300 hover:bg-red-950/30",
+-        },
+-        retro: {
+-            bg: "bg-orange-50 border border-amber-300",
+-            text: "text-amber-950",
+-            cancelBtn: "text-amber-700 hover:text-amber-900 hover:bg-amber-100",
+-        },
+-        emerald: {
+-            bg: "bg-emerald-900 border border-emerald-700",
+-            text: "text-emerald-50",
+-            cancelBtn: "text-emerald-300 hover:text-emerald-100 hover:bg-emerald-800/50",
+-        },
+-        indigo: {
+-            bg: "bg-indigo-900 border border-indigo-700",
+-            text: "text-indigo-50",
+-            cancelBtn: "text-indigo-300 hover:text-indigo-100 hover:bg-indigo-800/50",
+-        },
+-        dark: {
+-            bg: "bg-slate-900 border border-slate-700",
+-            text: "text-slate-100",
+-            cancelBtn: "text-slate-400 hover:text-slate-200 hover:bg-slate-800",
+-        },
+-    }[terminalTheme] || {
+-        bg: "bg-slate-900 border border-slate-700",
+-        text: "text-slate-100",
+-        cancelBtn: "text-slate-400 hover:text-slate-200 hover:bg-slate-800",
++        addToCart(product, { type: "unit" }, quantity);
++        onQuantityUsed();
+     };
+ 
+     return (
+         <>
+-            <div className="flex-1 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 p-3 select-none content-start">
+-                {filteredProducts.map((product, index) => {
+-                    const isEven = index % 2 === 0;
+-
+-                    return (
+-                        <button
+-                            key={product.id}
+-                            onClick={() => handleProductClick(product)}
+-                            className={`h-28 p-3 rounded-2xl text-base sm:text-lg font-bold leading-snug transition-all flex flex-col items-center justify-center text-center break-words shadow-sm border-2 ${getButtonThemeClasses(isEven)}`}
+-                        >
+-                            {product.name}
+-                        </button>
+-                    );
+-                })}
++            {/* Tiles scale with the screen: small but comfortable on a phone,
++                larger on tablets and desktops. Never smaller than 64px. */}
++            <div className="grid min-h-0 flex-1 content-start select-none grid-cols-3 gap-1.5 overflow-y-auto p-1 sm:grid-cols-4 sm:gap-2 md:grid-cols-4 xl:grid-cols-6">
++                {filteredProducts.map((product) => (
++                    <button
++                        key={product.id}
++                        type="button"
++                        onClick={() => handleProductClick(product)}
++                        className={`flex min-h-[64px] items-center justify-center rounded-xl px-1.5 py-2 text-center text-[11px] font-bold leading-tight shadow transition-transform active:scale-95 sm:min-h-[84px] sm:text-sm lg:min-h-[96px] lg:text-base ${activeColorClass}`}
++                    >
++                        <span className="line-clamp-3">{product.name}</span>
++                    </button>
++                ))}
+             </div>
+ 
+-            {/* Bottle Option Modal for spirits */}
+-            {isModalOpen && (
++            {isModalOpen && selectedProduct && (
+                 <BottleOptionModal
+                     product={selectedProduct}
+                     onClose={() => setIsModalOpen(false)}
+-                    onSelect={addToCart}
++                    onSelect={(p, meta, qty) => {
++                        addToCart(p, meta, qty);
++                        onQuantityUsed();
++                    }}
+                 />
+             )}
+-
+-            {/* Standard Unit Keypad Modal */}
+-            {isKeypadOpen && (
+-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+-                    <div className={`p-6 rounded-xl shadow-2xl w-full max-w-sm ${modalThemeStyles.bg}`}>
+-                        <h2 className={`font-bold text-lg mb-4 text-center ${modalThemeStyles.text}`}>
+-                            Quantity for {selectedProduct?.name}
+-                        </h2>
+-                        <NumericKeypad
+-                            onConfirm={handleUnitConfirm}
+-                            terminalTheme={terminalTheme}
+-                        />
+-                        <button
+-                            type="button"
+-                            onClick={() => setIsKeypadOpen(false)}
+-                            className={`w-full mt-3 py-2.5 text-sm font-semibold rounded-lg transition-colors ${modalThemeStyles.cancelBtn}`}
+-                        >
+-                            Cancel
+-                        </button>
+-                    </div>
+-                </div>
+-            )}
+         </>
+     );
+ }
+diff --git a/resources/js/Components/Sales/TerminalPointOfSale.jsx b/resources/js/Components/Sales/TerminalPointOfSale.jsx
+index d71c302..03b3582 100644
+--- a/resources/js/Components/Sales/TerminalPointOfSale.jsx
++++ b/resources/js/Components/Sales/TerminalPointOfSale.jsx
+@@ -1,6 +1,7 @@
+ import React, { useState, useEffect, useRef } from "react";
+ import { usePage } from "@inertiajs/react";
+-import { useSwipeable } from "react-swipeable";
++import { ChevronUp, ChevronDown, Table2 } from "lucide-react";
++import { NumericKeypad } from "@/Components/Shared/NumericKeypad";
+ import SearchAndTabs from "./Partials/SearchAndTabs";
+ import ProductGrid from "./Partials/ProductGrid";
+ import TicketCart from "./Partials/TicketCart";
+@@ -25,7 +26,11 @@ export default function TerminalPointOfSale() {
+     const shopId = auth.user.shop_id;
+     const [showTables, setShowTables] = useState(false);
+     const [activeTable, setActiveTable] = useState(null);
+-    const [activeView, setActiveView] = useState("products");
++    // Phones: is the ticket sheet expanded? Quantity for the next product tapped
++    // (one-shot: it goes back to 1 after one product), and the keypad to set it.
++    const [ticketOpen, setTicketOpen] = useState(false);
++    const [pendingQty, setPendingQty] = useState(1);
++    const [qtyOpen, setQtyOpen] = useState(false);
+ 
+     const [categories, setCategories] = useState([]);
+     const [shotSizes, setShotSizes] = useState([]);
+@@ -80,18 +85,13 @@ export default function TerminalPointOfSale() {
+         setTimeout(() => printReceipt(), 50);
+     }, [printTarget]);
+ 
+-    const swipeHandlers = useSwipeable({
+-        onSwipedLeft: () => activeView === "products" && setActiveView("cart"),
+-        onSwipedRight: () => activeView === "cart" && setActiveView("products"),
+-        preventScrollOnSwipe: true,
+-    });
+ 
+     const cartTotal = cart.reduce(
+         (sum, item) => sum + (parseFloat(item.subtotal) || 0),
+         0,
+     );
+ 
+-    const { printBill, isKitchenCategory, isBarCategory } = useDeviceSync();
++    const { printBill, isKitchenCategory, isBarCategory, shopName } = useDeviceSync();
+     const printBillRemote = () =>
+         printBill({
+             title: activeTable ? "Table Bill" : "Receipt",
+@@ -268,11 +268,34 @@ export default function TerminalPointOfSale() {
+     };
+     const innerThemeClass = innerBgMap[terminalTheme] || "bg-slate-900 shadow-inner";
+ 
+-    return (
+-        <div className={`h-full flex flex-col overflow-hidden font-sans antialiased transition-colors duration-200 ${outerThemeClass}`}>
+-            {/* Desktop View */}
+-            <div className="hidden md:flex h-full gap-3 p-3">
+-                <div className={`w-3/4 flex flex-col p-3 rounded-xl transition-colors duration-200 ${innerThemeClass}`}>
++    const isWide = useIsWide();
++    const isLight = terminalTheme === "light";
++    const itemCount = cart.reduce((n, i) => n + (Number(i.quantity) || 0), 0);
++    const surface = isLight ? "bg-stone-100" : "bg-slate-950";
++    const panel = isLight ? "bg-white" : "bg-slate-900";
++    const ink = isLight ? "text-stone-900" : "text-slate-100";
++
++    const onPrintTicket = () => {
++        if (printBillRemote()) return;
++        const printMetadata = {
++            date: new Date().toLocaleDateString(),
++            staffName: auth.user.name,
++            customerName: activeTable?.customer_name || "Walk-in",
++        };
++        setPrintTarget(
++            activeTable
++                ? { type: "table", ...printMetadata }
++                : { type: "cart", ...printMetadata },
++        );
++        setTimeout(() => {
++            if (printRef.current) printReceipt();
++        }, 100);
++    };
++
++    const productArea = (
++        <>
++            <div className="flex min-w-0 items-center gap-2">
++                <div className="min-w-0 flex-1">
+                     <SearchAndTabs
+                         categories={categories}
+                         activeCategory={activeCategory}
+@@ -281,150 +304,157 @@ export default function TerminalPointOfSale() {
+                         refreshCatalog={performFullSync}
+                         isSyncing={isSyncing}
+                     />
+-                    <ProductGrid
+-                        filteredProducts={filteredProducts}
+-                        shotSizes={shotSizes}
+-                        addToCart={addToCart}
+-                        activeColorClass={activeColorClass}
+-                        terminalTheme={terminalTheme}
+-                    />
+                 </div>
+-                <div className="w-1/4 flex flex-col gap-3 h-full">
+-                    <div className="flex-1 overflow-hidden rounded-xl shadow-lg bg-white text-slate-900">
++                {isWide && (
++                    <QtyButton qty={pendingQty} onClick={() => setQtyOpen(true)} />
++                )}
++            </div>
++            <ProductGrid
++                filteredProducts={filteredProducts}
++                addToCart={addToCart}
++                activeColorClass={activeColorClass}
++                quantity={pendingQty}
++                onQuantityUsed={() => setPendingQty(1)}
++            />
++        </>
++    );
++
++    return (
++        <div className="relative h-full">
++            {/* ---------- Phones: products full screen, ticket as a sheet ---------- */}
++            {!isWide && (
++            <div className={`flex h-full flex-col overflow-hidden ${surface} font-sans antialiased`}>
++                <div className={`flex min-h-0 flex-1 flex-col gap-2 p-2 ${panel}`}>
++                    {productArea}
++                </div>
++
++                <div className={`flex shrink-0 flex-col rounded-t-2xl shadow-2xl ${panel} ${ticketOpen ? "h-[62dvh]" : ""}`}>
++                    <button
++                        type="button"
++                        onClick={() => setTicketOpen((v) => !v)}
++                        aria-expanded={ticketOpen}
++                        className={`flex min-h-[56px] items-center justify-between gap-3 px-4 font-bold ${ink}`}
++                    >
++                        <span className="truncate">
++                            {activeTable ? `Editing: ${activeTable.name}` : "Ticket"}
++                            <span className="ml-2 text-xs font-medium opacity-70">
++                                {itemCount} {itemCount === 1 ? "item" : "items"}
++                            </span>
++                        </span>
++                        <span className="flex shrink-0 items-center gap-2">
++                            <span className="tabular-nums text-lg font-black">${cartTotal.toFixed(2)}</span>
++                            {ticketOpen ? <ChevronDown className="h-5 w-5" aria-hidden="true" /> : <ChevronUp className="h-5 w-5" aria-hidden="true" />}
++                        </span>
++                    </button>
++                    <div className={ticketOpen ? "min-h-0 flex-1 px-2 pb-2" : "hidden"}>
++                        <div className="h-full overflow-hidden rounded-xl bg-white text-slate-900">
++                            <TicketCart
++                                cart={cart}
++                                setCart={setCart}
++                                auth={auth}
++                                activeTable={activeTable}
++                                setActiveTable={setActiveTable}
++                                onPrint={onPrintTicket}
++                            />
++                        </div>
++                    </div>
++                </div>
++
++                {/* Floating: open tables and quantity, top right, phones only */}
++                <div
++                    className="fixed right-3 z-40 flex gap-2 md:hidden"
++                    style={{ top: "calc(env(safe-area-inset-top, 0px) + 0.75rem)" }}
++                >
++                    <QtyButton qty={pendingQty} onClick={() => setQtyOpen(true)} floating />
++                    <button
++                        type="button"
++                        onClick={() => setShowTables(true)}
++                        aria-label="View open tables"
++                        className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500 text-slate-950 shadow-lg ring-1 ring-black/10 active:scale-95"
++                    >
++                        <Table2 className="h-6 w-6" aria-hidden="true" />
++                    </button>
++                </div>
++            </div>
++            )}
++
++            {/* ---------- Tablets and up: side by side, same as desktop ---------- */}
++            {isWide && (
++            <div className={`flex h-full gap-3 overflow-hidden p-3 ${surface} rounded-xl font-sans antialiased`}>
++                <div className={`flex min-h-0 w-3/4 flex-col gap-3 rounded-xl p-3 ${panel}`}>
++                    {productArea}
++                </div>
++                <div className="flex h-full w-1/4 min-h-0 flex-col gap-3">
++                    <div className="min-h-0 flex-1 overflow-hidden rounded-xl bg-white text-slate-900 shadow-lg">
+                         <TicketCart
+                             cart={cart}
+                             setCart={setCart}
+                             auth={auth}
+                             activeTable={activeTable}
+                             setActiveTable={setActiveTable}
+-                            onPrint={() => {
+-                                if (printBillRemote()) return;
+-                                const printMetadata = {
+-                                    date: new Date().toLocaleDateString(),
+-                                    staffName: auth.user.name,
+-                                    customerName:
+-                                        activeTable?.customer_name || "Walk-in",
+-                                };
+-
+-                                setPrintTarget(
+-                                    activeTable
+-                                        ? { type: "table", ...printMetadata }
+-                                        : { type: "cart", ...printMetadata },
+-                                );
+-
+-                                setTimeout(() => {
+-                                    if (printRef.current) printReceipt();
+-                                }, 100);
+-                            }}
++                            onPrint={onPrintTicket}
+                         />
+                     </div>
+                     <button
+                         onClick={() => setShowTables(true)}
+-                        className="w-full bg-amber-500 hover:bg-amber-600 text-slate-950 py-3 rounded-xl font-bold transition-colors duration-200 shrink-0"
++                        className="w-full shrink-0 rounded-xl bg-amber-500 py-3 font-bold text-slate-950 transition-colors duration-200 hover:bg-amber-600"
+                     >
+                         View My Open Tables
+                     </button>
+                 </div>
+             </div>
+-
+-            {/* Mobile Swipeable View */}
+-            <div
+-                {...swipeHandlers}
+-                className="md:hidden flex-1 flex flex-col overflow-hidden"
+-            >
+-                <div className="flex-1 overflow-hidden">
+-                    {activeView === "products" ? (
+-                        <div className={`h-full overflow-y-auto p-2 transition-colors duration-200 ${innerThemeClass}`}>
+-                            <SearchAndTabs
+-                                categories={categories}
+-                                activeCategory={activeCategory}
+-                                setActiveCategory={setActiveCategory}
+-                                colorPalette={colorPalette}
+-                                refreshCatalog={performFullSync}
+-                                isSyncing={isSyncing}
+-                            />
+-                            <ProductGrid
+-                                filteredProducts={filteredProducts}
+-                                shotSizes={shotSizes}
+-                                addToCart={addToCart}
+-                                activeColorClass={activeColorClass}
+-                                terminalTheme={terminalTheme}
++            )}
++
++            {/* Quantity keypad: sets how many the next product adds */}
++            {qtyOpen && (
++                <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">
++                    <div className="w-full max-w-xs rounded-2xl bg-white p-5 text-slate-900 shadow-2xl">
++                        <h2 className="mb-3 text-center text-lg font-bold">How many?</h2>
++                        <p className="mb-3 text-center text-xs text-stone-500">
++                            The next product you tap adds this many. After that it goes back to one.
++                        </p>
++                        <NumericKeypad
++                            onConfirm={(v) => {
++                                setPendingQty(Math.max(1, Math.floor(Number(v) || 1)));
++                                setQtyOpen(false);
++                            }}
++                        />
++                        <button
++                            type="button"
++                            onClick={() => setQtyOpen(false)}
++                            className="mt-3 min-h-[44px] w-full font-medium text-stone-500"
++                        >
++                            Cancel
++                        </button>
++                    </div>
++                </div>
++            )}
++
++            {/* Hidden print container: the receipt is rendered here, then printed */}
++                {/* Hidden Print Container */}
++                <div className="fixed -left-[9999px] top-0">
++                    <div ref={printRef}>
++                        {printTarget && (
++                            <BillTemplate
++                                shopName={shopName}
++                                title={
++                                    printTarget.type === "table"
++                                        ? "Table Bill"
++                                        : "Receipt"
++                                }
++                                date={new Date().toLocaleDateString()}
++                                staff={auth.user.name}
++                                customer={
++                                    printTarget.type === "table"
++                                        ? activeTable?.name
++                                        : null
++                                }
++                                items={cart}
++                                totals={{ total: cartTotal }}
+                             />
+-                        </div>
+-                    ) : (
+-                        /* Wrapped in flex container with padding bottom so it rolls cleanly and never overlaps shell */
+-                        <div className="h-full overflow-y-auto p-2 bg-white text-slate-900 flex flex-col gap-3 pb-8">
+-                            <div className="flex-1 min-h-[350px]">
+-                                <TicketCart
+-                                    cart={cart}
+-                                    setCart={setCart}
+-                                    auth={auth}
+-                                    activeTable={activeTable}
+-                                    setActiveTable={setActiveTable}
+-                                    onPrint={() => {
+-                                        if (printBillRemote()) return;
+-                                        const printMetadata = {
+-                                            date: new Date().toLocaleDateString(),
+-                                            staffName: auth.user.name,
+-                                            customerName:
+-                                                activeTable?.customer_name ||
+-                                                "Walk-in",
+-                                        };
+-
+-                                        setPrintTarget(
+-                                            activeTable
+-                                                ? {
+-                                                    type: "table",
+-                                                    ...printMetadata,
+-                                                }
+-                                                : {
+-                                                    type: "cart",
+-                                                    ...printMetadata,
+-                                                },
+-                                        );
+-
+-                                        setTimeout(() => {
+-                                            if (printRef.current) printReceipt();
+-                                        }, 100);
+-                                    }}
+-                                />
+-                            </div>
+-
+-                            {/* Hidden Print Container */}
+-                            <div className="fixed -left-[9999px] top-0">
+-                                <div ref={printRef}>
+-                                    {printTarget && (
+-                                        <BillTemplate
+-                                            shopName="My Shop"
+-                                            title={
+-                                                printTarget.type === "table"
+-                                                    ? "Table Bill"
+-                                                    : "Receipt"
+-                                            }
+-                                            date={new Date().toLocaleDateString()}
+-                                            staff={auth.user.name}
+-                                            customer={
+-                                                printTarget.type === "table"
+-                                                    ? activeTable?.name
+-                                                    : null
+-                                            }
+-                                            items={cart}
+-                                            totals={{ total: cartTotal }}
+-                                        />
+-                                    )}
+-                                </div>
+-                            </div>
+-
+-                            <button
+-                                onClick={() => setShowTables(true)}
+-                                className="w-full bg-amber-500 hover:bg-amber-600 text-slate-950 py-4 rounded-xl font-bold transition-colors duration-200 shrink-0"
+-                            >
+-                                View Open Tables
+-                            </button>
+-                        </div>
+-                    )}
++                        )}
++                    </div>
+                 </div>
+-            </div>
+ 
+             <MyOpenTables
+                 auth={auth}
+@@ -435,3 +465,41 @@ export default function TerminalPointOfSale() {
+         </div>
+     );
+ }
++
++
++/**
++ * How many the next product adds. Tap to set it on the keypad. It goes back to
++ * one after one product. `floating` is the round phone version in the corner.
++ */
++function QtyButton({ qty, onClick, className = "", floating = false }) {
++    return (
++        <button
++            type="button"
++            onClick={onClick}
++            aria-label={`Quantity ${qty}. Tap to set how many the next product adds`}
++            className={`${
++                floating
++                    ? "h-14 w-14 rounded-2xl bg-slate-100 text-slate-950 shadow-lg ring-1 ring-black/10 active:scale-95"
++                    : "min-h-[48px] min-w-[64px] rounded-xl bg-slate-800 px-3 text-slate-100 hover:bg-slate-700"
++            } flex flex-col items-center justify-center ${className}`}
++        >
++            <span className="text-[10px] font-bold uppercase tracking-wider opacity-70">Qty</span>
++            <span className="text-xl font-black leading-none">×{qty}</span>
++        </button>
++    );
++}
++
++/** True from 768px wide (tablets and up). Listens for rotation and resizing. */
++function useIsWide() {
++    const query = "(min-width: 768px)";
++    const [wide, setWide] = useState(() => !!globalThis.matchMedia?.(query)?.matches);
++    useEffect(() => {
++        const mql = globalThis.matchMedia?.(query);
++        if (!mql) return;
++        const update = () => setWide(!!mql.matches);
++        update();
++        mql.addEventListener?.("change", update);
++        return () => mql.removeEventListener?.("change", update);
++    }, []);
++    return wide;
++}
+diff --git a/resources/js/Components/Shared/ReceiptTemplate.jsx b/resources/js/Components/Shared/ReceiptTemplate.jsx
+index 3658705..7d5832a 100644
+--- a/resources/js/Components/Shared/ReceiptTemplate.jsx
++++ b/resources/js/Components/Shared/ReceiptTemplate.jsx
+@@ -1,4 +1,4 @@
+-import RecieptLogo from "../RecieptLogo";
++import { SlipHeader, SlipFooter } from "./SlipParts";
+ 
+ const money = (value) => `$${Number(value || 0).toFixed(2)}`;
+ 
+@@ -12,9 +12,7 @@ export const ReceiptTemplate = ({
+     deferredTables = [],
+ }) => (
+     <div className="receipt-print p-8 max-w-sm mx-auto bg-white text-black font-mono text-sm border border-black">
+-        <h1 className="text-center font-bold text-xl uppercase mb-2">
+-            {shopName}
+-        </h1>
++        <SlipHeader shopName={shopName} />
+         <h2 className="text-center font-bold text-lg mb-4">{title}</h2>
+ 
+         <p>Date: {date}</p>
+@@ -54,9 +52,6 @@ export const ReceiptTemplate = ({
+             </>
+         )}
+ 
+-        {/* Footer: Dynamic Logo */}
+-        <div className="mt-8 flex justify-center">
+-            <RecieptLogo className="h-12 w-12 text-black" />
+-        </div>
++        <SlipFooter />
+     </div>
+ );
+diff --git a/resources/js/Components/Shared/SlipParts.jsx b/resources/js/Components/Shared/SlipParts.jsx
+new file mode 100644
+index 0000000..9a1a228
+--- /dev/null
++++ b/resources/js/Components/Shared/SlipParts.jsx
+@@ -0,0 +1,28 @@
++// Shared top and bottom of every printed slip (bill, receipt, cashup, kitchen and
++// bar tickets), so they all look the same.
++//
++//  - The shop's own name goes at the top. If the device has not learned the name
++//    yet, nothing is printed there rather than the brand name.
++//  - "Mom & Pop POS" with the logo goes at the bottom of every slip.
++
++import RecieptLogo from "../RecieptLogo";
++
++export const BRAND_NAME = "Mom & Pop POS";
++
++export function SlipHeader({ shopName, className = "" }) {
++    if (!shopName) return null;
++    return (
++        <h1 className={`text-center font-bold text-xl uppercase mb-2 ${className}`}>
++            {shopName}
++        </h1>
++    );
++}
++
++export function SlipFooter() {
++    return (
++        <div className="mt-8 flex flex-col items-center gap-1">
++            <RecieptLogo className="h-12 w-12 text-black" />
++            <p className="text-center text-xs uppercase tracking-widest">{BRAND_NAME}</p>
++        </div>
++    );
++}
+diff --git a/resources/js/Components/Shell/ThemeProvider.jsx b/resources/js/Components/Shell/ThemeProvider.jsx
+index 2d6e230..4c62abc 100644
+--- a/resources/js/Components/Shell/ThemeProvider.jsx
++++ b/resources/js/Components/Shell/ThemeProvider.jsx
+@@ -47,6 +47,8 @@ export function ThemeProvider({ children }) {
+             /* private mode: still works for this session */
+         }
+         setThemeState(next);
++        // The till listens for this so it follows the same light / dark choice.
++        window.dispatchEvent(new Event("terminal-theme-changed"));
+     }, []);
+ 
+     const value = useMemo(
+diff --git a/resources/js/Components/documents/QuickStartGuideContent.jsx b/resources/js/Components/documents/QuickStartGuideContent.jsx
+index 25ebe38..22eb645 100644
+--- a/resources/js/Components/documents/QuickStartGuideContent.jsx
++++ b/resources/js/Components/documents/QuickStartGuideContent.jsx
+@@ -1,10 +1,13 @@
++// Quick Start guide (A4, three to four pages). Printed from the welcome page.
++// Describes what the app does today. Keep it in step with the features.
++
+ const INK = "#241C15";
+ const GREEN = "#123D26";
+ const RED = "#D8392A";
+-const BLUE = "#2B6CA3";
+ const MUTED = "#5C5346";
+ const LINE = "#E8DFCB";
+ const CREAM = "#FFFCF5";
++const BLUE = "#2B6CA3";
+ 
+ const page = {
+     pageBreakAfter: "always",
+@@ -15,7 +18,6 @@ const page = {
+     lineHeight: 1.55,
+     backgroundColor: "#fff",
+ };
+-
+ const header = {
+     display: "flex",
+     justifyContent: "space-between",
+@@ -24,31 +26,14 @@ const header = {
+     paddingBottom: "8pt",
+     marginBottom: "18pt",
+ };
+-
+-const brand = {
+-    fontSize: "13pt",
+-    fontWeight: 700,
+-    color: GREEN,
+-    letterSpacing: "0.5pt",
+-};
++const brand = { fontSize: "13pt", fontWeight: 700, color: GREEN, letterSpacing: "0.5pt" };
+ const pageLabel = { fontSize: "8pt", color: MUTED, letterSpacing: "1pt" };
+-const h1 = {
+-    fontSize: "20pt",
+-    fontWeight: 700,
+-    color: GREEN,
+-    margin: "0 0 4pt",
+-};
+-const h1sub = { fontSize: "10pt", color: MUTED, margin: "0 0 18pt" };
+-const h2 = {
+-    fontSize: "13pt",
+-    fontWeight: 700,
+-    color: RED,
+-    margin: "16pt 0 6pt",
+-};
++const h1 = { fontSize: "20pt", fontWeight: 700, color: GREEN, margin: "0 0 4pt" };
++const h1sub = { fontSize: "10pt", color: MUTED, margin: "0 0 16pt" };
++const h2 = { fontSize: "13pt", fontWeight: 700, color: RED, margin: "14pt 0 6pt" };
+ const p = { margin: "0 0 8pt" };
+-const divider = { borderBottom: `0.5pt solid ${LINE}`, margin: "14pt 0" };
+-
+-const stepRow = { display: "flex", gap: "10pt", marginBottom: "9pt" };
++const divider = { borderBottom: `0.5pt solid ${LINE}`, margin: "12pt 0" };
++const stepRow = { display: "flex", gap: "10pt", marginBottom: "8pt" };
+ const stepNum = {
+     flexShrink: 0,
+     width: "18pt",
+@@ -62,9 +47,7 @@ const stepNum = {
+     lineHeight: "18pt",
+ };
+ const stepTitle = { fontWeight: 700, marginBottom: "2pt" };
+-
+ const roleTitle = { fontWeight: 700, color: GREEN, marginBottom: "2pt" };
+-
+ const tableWrap = { border: `0.5pt solid ${LINE}`, margin: "6pt 0 4pt" };
+ const tableRow = {
+     display: "flex",
+@@ -84,7 +67,7 @@ function Footer({ label }) {
+                 color: MUTED,
+                 borderTop: `0.5pt solid ${LINE}`,
+                 paddingTop: "6pt",
+-                marginTop: "20pt",
++                marginTop: "18pt",
+             }}
+         >
+             {label}
+@@ -92,51 +75,25 @@ function Footer({ label }) {
+     );
+ }
+ 
+-const steps = [
+-    [
+-        "1",
+-        "Create your account",
+-        "Sign up with your email. This gives you an Owner account — think of it as your master key, not your everyday login.",
+-    ],
+-    [
+-        "2",
+-        "Add your shop",
+-        "Name your business and choose its type: Shop, Bar, or Resto-Bar. Bar and Resto-Bar are where you also set your shop's standard shot size.",
+-    ],
+-    [
+-        "3",
+-        "Create a shop manager account",
+-        "This is the account that will actually run the floor day to day. Give it to whoever manages the business on the ground — that might still be you.",
+-    ],
+-    [
+-        "4",
+-        "Log out, then log back in as shop manager",
+-        "Your Owner account goes back in the drawer. From here on, you work from the shop manager account.",
+-    ],
+-    [
+-        "5",
+-        "Pair this device",
+-        "The first login on any device needs the full password. After that, unlock with a 4-digit PIN — fast enough for a queue at the bar.",
+-    ],
++const TOTAL = 4;
++const label = (n) => `Mom & Pop POS | Quick Start Guide | Page ${n} of ${TOTAL}`;
++
++const setupSteps = [
++    ["1", "Create your account", "Sign up with your email. This gives you an Owner account. Treat it as your master key, not your everyday login."],
++    ["2", "Add your shop", "Name the business and choose its type: Normal Shop, Bar or Restobar. Bar and Restobar also set the standard shot size every bottle in that shop uses."],
++    ["3", "Create a shop manager account", "This is the account that runs the floor day to day. Give it to whoever manages the business on the ground, which may still be you."],
++    ["4", "Log out, then log back in as the shop manager", "Your Owner account stays for setup and for managing more than one shop. Day-to-day work happens on the shop manager account."],
++    ["5", "Pair each device", "The first login on a device needs the full password. After that the device unlocks with a 4-digit PIN. To unpair a device, use Reset Terminal on the login screen."],
+ ];
+ 
+ const roles = [
+-    [
+-        "Owner",
+-        "Full control of the business, including billing and shop setup. Used for setup, not for ringing up sales.",
+-    ],
+-    [
+-        "Shop Manager",
+-        "Runs a shop day to day. Creates staff and manager accounts, manages products and stock, and can open cash-up and reports.",
+-    ],
+-    [
+-        "Manager",
+-        "Handles products, stock, and the sales floor for daily operations, without shop-wide settings access.",
+-    ],
+-    [
+-        "Staff",
+-        "Rings up sales, opens tables, and takes payment. Nothing more, nothing less.",
+-    ],
++    ["Owner", "Sets up the business and its shops. Can manage more than one shop. Used for setup, not for ringing up sales."],
++    ["Shop Manager", "Runs the shop day to day. Creates managers and staff, manages products and stock, runs cash-up, and can turn on automatic receipts."],
++    ["Manager", "Manages products and stock, moves items between open tables, creates staff, and can switch between working on the floor and in the bar."],
++    ["Cashier", "Rings up sales, opens and pays tables, and does stock counts."],
++    ["Bartender", "Rings up and serves drinks from the bar. Bar slips are not printed for their own sales."],
++    ["Waiter", "Takes orders for tables and the floor. Bar items they ring up print a slip at the bar."],
++    ["Staff", "Clocks attendance in and out on the attendance terminal."],
+ ];
+ 
+ const stockTable = [
+@@ -152,20 +109,18 @@ export default function QuickStartGuideContent() {
+         <div>
+             <style>{"@page { size: A4; margin: 0; }"}</style>
+ 
+-            {/* Page 1 */}
++            {/* Page 1: set up */}
+             <div style={page}>
+                 <div style={header}>
+                     <span style={brand}>MOM &amp; POP POS</span>
+                     <span style={pageLabel}>QUICK START GUIDE</span>
+                 </div>
+-
+                 <h1 style={h1}>From sign-up to your first sale</h1>
+                 <p style={h1sub}>
+-                    Five steps. Do this once, and every till after this is a
++                    Five steps. Do them once, and every device after that is a
+                     4-digit PIN away.
+                 </p>
+-
+-                {steps.map(([n, t, d]) => (
++                {setupSteps.map(([n, t, d]) => (
+                     <div style={stepRow} key={n}>
+                         <span style={stepNum}>{n}</span>
+                         <div>
+@@ -174,151 +129,206 @@ export default function QuickStartGuideContent() {
+                         </div>
+                     </div>
+                 ))}
+-
+                 <div style={divider} />
+-
+                 <h2 style={h2}>Who can do what</h2>
+                 {roles.map(([title, desc]) => (
+-                    <div key={title} style={{ marginBottom: "10pt" }}>
++                    <div key={title} style={{ marginBottom: "8pt" }}>
+                         <p style={roleTitle}>{title}</p>
+                         <p style={{ margin: 0 }}>{desc}</p>
+                     </div>
+                 ))}
+-
+-                <Footer label="Mom & Pop POS — Quick Start Guide — Page 1 of 3" />
++                <Footer label={label(1)} />
+             </div>
+ 
+-            {/* Page 2 */}
++            {/* Page 2: shop type, stock, units */}
+             <div style={page}>
+                 <div style={header}>
+                     <span style={brand}>MOM &amp; POP POS</span>
+                     <span style={pageLabel}>QUICK START GUIDE</span>
+                 </div>
++                <h1 style={h1}>Shop type, stock and units</h1>
++                <p style={h1sub}>Set this up once, for how you actually sell.</p>
+ 
+-                <h1 style={h1}>Shop type, stock, and units</h1>
+-                <p style={h1sub}>Set up once for how you actually sell.</p>
+-
+-                <h2 style={h2}>Choosing a shop type</h2>
++                <h2 style={h2}>Shop type</h2>
+                 <p style={p}>
+-                    When you create your shop, you choose Shop, Bar, or
+-                    Resto-Bar. A Shop keeps everything in plain units, with no
+-                    bottle or alcohol setup at all. Bar and Resto-Bar unlock
+-                    bottle stock — and that's also where you set your shop's
+-                    standard shot size, which every bottle in that shop then
+-                    uses automatically.
++                    A Normal Shop keeps everything in plain units, with no bottle or
++                    alcohol setup. Bar and Restobar unlock bottle stock, and that is
++                    where you set the shop's standard shot size.
+                 </p>
+ 
+-                <h2 style={h2}>Bottles are weighed, not guessed</h2>
++                <h2 style={h2}>Bottles, by weight</h2>
+                 <p style={p}>
+-                    For Bar and Resto-Bar shops: when you create a bottle
+-                    product, enter its empty weight, its full weight, and its
+-                    capacity. Combined with your shop's shot size, Mom & Pop POS
+-                    works out exactly how many shots are left in a bottle —
+-                    accurate even mid-pour — simply from what it weighs.
++                    For Bar and Restobar shops, enter a bottle's empty weight, full
++                    weight and capacity when you create the product. With the
++                    shop's shot size, the system works out how many shots are left,
++                    even mid-pour, from what the bottle weighs.
+                 </p>
+-
+                 <div style={tableWrap}>
+-                    {stockTable.map(([label, value], i) => (
++                    {stockTable.map(([l, v], i) => (
+                         <div
+-                            key={label}
++                            key={l}
+                             style={{
+                                 ...tableRow,
+-                                borderBottom:
+-                                    i === stockTable.length - 1
+-                                        ? "none"
+-                                        : tableRow.borderBottom,
++                                borderBottom: i === stockTable.length - 1 ? "none" : tableRow.borderBottom,
+                             }}
+                         >
+-                            <span style={{ color: MUTED }}>{label}</span>
+-                            <span style={tableValue}>{value}</span>
++                            <span>{l}</span>
++                            <span style={tableValue}>{v}</span>
+                         </div>
+                     ))}
+                 </div>
++                <p style={{ ...p, fontSize: "9.5pt", color: MUTED }}>
++                    The figures above are an example.
++                </p>
++
++                <h2 style={h2}>Things sold one at a time</h2>
++                <p style={p}>
++                    A soda or a plate of food is stock counted one unit at a time.
++                    This applies to every shop type.
++                </p>
+ 
+-                <h2 style={h2}>Single items</h2>
++                <h2 style={h2}>Packs and bulk buys</h2>
++                <p style={p}>
++                    Some products come packed, such as a six-pack. When the pack is
++                    sold, the system opens it and tracks the units inside from then
++                    on. If you buy in bulk, for example a case of 24, set that up
++                    once when you create the product so stock counts match how you
++                    buy.
++                </p>
+                 <p style={p}>
+-                    For things you sell one at a time — a soda, a plate of food
+-                    — stock is entered and tracked exactly as one unit each.
+-                    Applies to every shop type.
++                    Add Stock is for quick top-ups during the day. Adding "1" six-pack
++                    logs the 6 units inside. Creating or editing a product is where
++                    the packaging is defined. Both are for Manager and Shop Manager
++                    accounts.
++                </p>
++                <Footer label={label(2)} />
++            </div>
++
++            {/* Page 3: devices and printing */}
++            <div style={page}>
++                <div style={header}>
++                    <span style={brand}>MOM &amp; POP POS</span>
++                    <span style={pageLabel}>QUICK START GUIDE</span>
++                </div>
++                <h1 style={h1}>Devices, kitchen and bar</h1>
++                <p style={h1sub}>
++                    Phones and tablets your shop already owns can share the same
++                    live tables, and print to the right place.
+                 </p>
+ 
+-                <h2 style={h2}>Packs (six-packs and similar)</h2>
++                <h2 style={h2}>Name each device</h2>
+                 <p style={p}>
+-                    Some products come packaged — a six-pack of beer, for
+-                    example. When that pack is sold, Mom & Pop POS opens it
+-                    automatically and tracks the individual units inside from
+-                    that point on.
++                    On any device, tap the device button at the bottom left of the
++                    screen. Give the device a name, such as Bar, Kitchen
++                    or Manager phone. Devices on the same shop Wi-Fi link up on their
++                    own, and each one sees the same open tables.
+                 </p>
+ 
+-                <h2 style={h2}>Cases</h2>
++                <h2 style={h2}>Set the printers</h2>
++                <p style={p}>
++                    On the device with the bar or counter printer, tick "A printer is
++                    connected to this device". Bills and receipts print where they are
++                    rung up, or on the device chosen under "Print bills on".
++                </p>
++                <p style={p}>
++                    On the device with the kitchen printer, tick "This is the kitchen
++                    device". Items from kitchen categories then print there as soon as
++                    they are placed or added to a table, with the staff name and the
++                    table or order number.
++                </p>
+                 <p style={p}>
+-                    If you buy in bulk — say a case of 24 — you set that up once
+-                    when you create the product, so future stock counts match
+-                    how you actually buy.
++                    On the device with the bar printer, tick "This is the bar device".
++                    When a waiter rings up bar items, a slip prints there, so the bar
++                    only hands out what is on a slip. Bartenders' own sales do not
++                    print one. A manager working in the bar can switch to "In the bar"
++                    so their own orders do not print one either.
+                 </p>
+ 
+-                <h2 style={h2}>Two different stock screens</h2>
++                <h2 style={h2}>Choose the kitchen and bar categories</h2>
+                 <p style={p}>
+-                    The Add Stock page is for quick top-ups during the day — add
+-                    "1" six-pack and the system logs the 6 units it contains.
+-                    Creating or editing a product is where you define how that
+-                    product is packaged in the first place. Both are only
+-                    available to Manager and Shop Manager accounts.
++                    In Stock, open the category manager. Tick Kitchen or Bar on each
++                    category, or tap the buttons beside an existing one. A category can
++                    be both, or neither.
+                 </p>
+ 
+-                <Footer label="Mom & Pop POS — Quick Start Guide — Page 2 of 3" />
++                <h2 style={h2}>Receipts</h2>
++                <p style={p}>
++                    By default, a receipt prints when someone taps Print. A Shop
++                    Manager, a Manager or the owner can turn on automatic receipts in
++                    the shop settings. Then the customer's receipt prints by itself
++                    when an order or table is paid. Use it for counter service where
++                    every customer takes a slip. Leave it off where a bill is only
++                    printed on request, to save paper.
++                </p>
++                <p style={p}>
++                    Every slip has the shop's name at the top and Mom &amp; Pop POS at
++                    the bottom.
++                </p>
++                <Footer label={label(3)} />
+             </div>
+ 
+-            {/* Page 3 */}
+-            <div style={{ ...page, pageBreakAfter: "auto" }}>
++            {/* Page 4: day to day and cash-up */}
++            <div style={page}>
+                 <div style={header}>
+                     <span style={brand}>MOM &amp; POP POS</span>
+                     <span style={pageLabel}>QUICK START GUIDE</span>
+                 </div>
++                <h1 style={h1}>Day to day, and closing out</h1>
++                <p style={h1sub}>What happens between opening the till and cash-up.</p>
+ 
+-                <h1 style={h1}>The sales floor and cash-up</h1>
+-                <p style={h1sub}>
+-                    What happens between opening the till and closing it out.
++                <h2 style={h2}>Sales and tables</h2>
++                <p style={p}>
++                    Use Fast Sale for a quick counter transaction. Use a table for
++                    guests who are staying a while. A table stays open until it is
++                    closed or deferred, and open tables are not uploaded.
+                 </p>
+-
+-                <h2 style={h2}>Fast sales and tables</h2>
+                 <p style={p}>
+-                    Use fast sale for a quick counter transaction. Use a table
+-                    for guests who are staying a while. Managers can move a
+-                    table between staff, void it, or defer it. Deferred tables
+-                    are for walk-outs, and can be printed to PDF at cash-up so
+-                    nothing is unaccounted for.
++                    Managers can move items between open tables, whole lines or part
++                    of a line, when something was rung up on the wrong table or too
++                    much of it was. They can also transfer a table to another member
++                    of staff, and defer a table for a walk-out so it is recorded
++                    rather than left open.
+                 </p>
+ 
+-                <h2 style={h2}>Before cash-up: sync</h2>
++                <h2 style={h2}>Quantity and speed on the till</h2>
+                 <p style={p}>
+-                    Every device that made a sale needs to press Sync in the POS
+-                    before cash-up can happen. This pushes that device's sales
+-                    into the system so they can be reconciled.
++                    One tap adds one of a product. The Qty button sets how many the
++                    next product adds, and goes back to one after that product. On a
++                    phone the ticket is a bar at the bottom that opens when tapped.
++                    On tablets and larger screens, the ticket sits beside the
++                    products.
+                 </p>
+ 
+-                <h2 style={h2}>Reading the cash-up report</h2>
++                <h2 style={h2}>Syncing</h2>
++                <p style={p}>
++                    Each device uploads its finished sales to the server by itself
++                    every 30 minutes, when it is online and something is waiting. The
++                    Sync button does the same thing at any time, and staff should still
++                    press it before they clock off.
++                </p>
+                 <p style={p}>
+-                    Cash-up gives an itemised total for each payment method,
+-                    individual staff payouts you can print to PDF, and the day's
+-                    logged expenses. Wasted stock and voided or deferred tables
+-                    also appear on the report — nothing is silently deleted,
+-                    it's recorded and visible.
++                    Cash-up can only total the sales that have reached the server, so
++                    every device that made a sale should have synced first.
+                 </p>
+ 
+-                <h2 style={h2}>Cash-up history</h2>
++                <h2 style={h2}>Cash-up and reports</h2>
+                 <p style={p}>
+-                    Every past cash-up is saved and can be reopened or reprinted
+-                    at any time — useful for reconciling a dispute weeks later.
++                    Cash-up gives an itemised total for each payment method, each staff
++                    member's payout, which you can print, and the day's logged expenses.
++                    Wasted stock, voided tables and deferred tables are also on the
++                    report. Nothing is silently deleted. It is recorded and visible.
++                </p>
++                <p style={p}>
++                    Every past cash-up is saved and can be reopened or reprinted at any
++                    time, which is useful for settling a dispute weeks later.
+                 </p>
+ 
+                 <div style={divider} />
+-                <p style={{ fontSize: "9pt", color: MUTED, margin: 0 }}>
+-                    Questions? Reach us on WhatsApp or by phone at +263 77 327
+-                    0659, or by email.
++                <p style={{ ...p, fontSize: "10pt" }}>
++                    Questions? Reach us on WhatsApp or by phone at +263 77 327 0659,
++                    or by email.
+                 </p>
+-
+-                <Footer label="Mom & Pop POS — Quick Start Guide — Page 3 of 3" />
++                <Footer label={label(4)} />
+             </div>
+         </div>
+     );
+diff --git a/resources/js/Components/documents/StaffCheatSheetContent.jsx b/resources/js/Components/documents/StaffCheatSheetContent.jsx
+index 0947119..8fb80aa 100644
+--- a/resources/js/Components/documents/StaffCheatSheetContent.jsx
++++ b/resources/js/Components/documents/StaffCheatSheetContent.jsx
+@@ -1,57 +1,53 @@
++// Staff quick reference (A5). Printed from the welcome page.
++
+ const INK = "#241C15";
+ const GREEN = "#123D26";
+ const RED = "#D8392A";
+ const MUTED = "#5C5346";
+-const LINE = "#E8DFCB";
+ const CREAM = "#FFFCF5";
+ 
+ const page = {
+-    padding: "14mm",
++    padding: "12mm",
+     fontFamily: 'Georgia, "Times New Roman", serif',
+     color: INK,
+-    fontSize: "11pt",
+-    lineHeight: 1.5,
++    fontSize: "10.5pt",
++    lineHeight: 1.45,
+     backgroundColor: "#fff",
+ };
+ 
+ const header = {
+     backgroundColor: GREEN,
+     color: CREAM,
+-    padding: "12pt 14pt",
+-    marginBottom: "16pt",
+-};
+-
+-const brand = {
+-    fontSize: "11pt",
+-    fontWeight: 700,
+-    letterSpacing: "1pt",
+-    margin: 0,
++    padding: "10pt 12pt",
++    marginBottom: "12pt",
+ };
+-const title = { fontSize: "19pt", fontWeight: 700, margin: "4pt 0 0" };
++const brand = { fontSize: "10pt", fontWeight: 700, letterSpacing: "1pt", margin: 0 };
++const title = { fontSize: "17pt", fontWeight: 700, margin: "3pt 0 0" };
+ 
+ const sectionTitle = {
+-    fontSize: "10.5pt",
++    fontSize: "10pt",
+     fontWeight: 700,
+     color: RED,
+-    margin: "0 0 6pt",
++    margin: "0 0 4pt",
+     textTransform: "uppercase",
+     letterSpacing: "0.5pt",
+ };
++const section = { marginBottom: "11pt" };
+ 
+-const bulletRow = { display: "flex", gap: "8pt", marginBottom: "5pt" };
+-const bulletMark = { color: RED, fontWeight: 700 };
++const bulletRow = { display: "flex", gap: "7pt", marginBottom: "4pt" };
++const bulletMark = { color: RED, fontWeight: 700, flexShrink: 0 };
+ 
+ const box = {
+     border: `1pt solid ${MUTED}`,
+-    padding: "10pt",
+-    marginTop: "4pt",
++    padding: "8pt",
++    marginBottom: "4pt",
+     backgroundColor: "#FBF8F1",
+ };
+ 
+ function Bullet({ children }) {
+     return (
+         <div style={bulletRow}>
+-            <span style={bulletMark}>—</span>
++            <span style={bulletMark}>•</span>
+             <span>{children}</span>
+         </div>
+     );
+@@ -67,48 +63,180 @@ export default function StaffCheatSheetContent() {
+                 <p style={title}>Staff Quick Reference</p>
+             </div>
+ 
+-            <div style={{ marginBottom: "16pt" }}>
++            <div style={section}>
+                 <p style={sectionTitle}>Logging in</p>
+                 <Bullet>
+-                    Enter your 4-digit PIN on a paired device. New device or
+-                    forgot your PIN? Ask your manager.
++                    Use your 4-digit PIN on a device your shop has already set up.
++                </Bullet>
++                <Bullet>
++                    New device, or forgot your PIN? Ask your manager. To unpair a
++                    device, use Reset Terminal on the login screen.
++                </Bullet>
++            </div>
++
++            <div style={section}>
++                <p style={sectionTitle}>Where things are</p>
++                <Bullet>
++                    <b>Top left:</b> two round buttons. The menu button opens every
++                    screen, the Light or Dark setting, and Log out. The Log out
++                    button by itself is for handing the device to the next person.
++                    If you have unplaced items on the ticket, it asks first.
++                </Bullet>
++                <Bullet>
++                    <b>Phone (narrower than a tablet):</b> the product buttons fill
++                    the screen. The category tabs are at the top. At the top right
++                    are two floating buttons: <b>Qty</b> (how many the next product
++                    adds) and the <b>table icon</b> (View open tables). The ticket is
++                    a bar at the bottom showing the number of items and the total.
++                    Tap the bar to open the whole ticket, and tap it again to close.
++                    It never opens by itself.
++                </Bullet>
++                <Bullet>
++                    <b>Tablet, computer, or a phone turned sideways:</b> the products
++                    are on the left and the ticket on the right. The Qty button sits
++                    at the right end of the category tabs. The View My Open Tables
++                    button is under the ticket.
++                </Bullet>
++                <Bullet>
++                    <b>Sync</b> is at the right end of the category tabs.
++                </Bullet>
++            </div>
++
++            <div style={section}>
++                <p style={sectionTitle}>Buttons on the till</p>
++                <Bullet>
++                    <b>Product:</b> one tap adds one. Bottles ask for Shot, Double
++                    or Bottle first.
++                </Bullet>
++                <Bullet>
++                    <b>Qty:</b> tap it, type the number, confirm. The next product
++                    you tap adds that many, then it goes back to one.
++                </Bullet>
++                <Bullet>
++                    <b>Ticket + and −:</b> change how many of a line. <b>Remove</b>
++                    takes a line off. Lines marked <b>Sent</b> are already on the
++                    table and cannot be changed here.
++                </Bullet>
++                <Bullet>
++                    <b>Print</b> (small link at the top of the ticket): prints the
++                    ticket. Shown when there is something on the ticket or a table is
++                    open.
++                </Bullet>
++                <Bullet>
++                    <b>Fast Sale:</b> takes payment for the ticket now. Shown when no
++                    table is open.
++                </Bullet>
++                <Bullet>
++                    <b>Open Table:</b> asks for a table name or number and keeps the
++                    ticket open for that table.
++                </Bullet>
++                <Bullet>
++                    <b>Update Table</b> and <b>Close Table</b>: shown while a table is
++                    open. Update adds only the new items to the table. Close takes
++                    payment for the whole table.
++                </Bullet>
++                <Bullet>
++                    <b>View My Open Tables:</b> lists your open tables. Tap one to
++                    load it onto the ticket. At the top of the list, the End of Shift
++                    Action lets you defer a table.
++                </Bullet>
++                <Bullet>
++                    <b>Payment screen:</b> choose the method in the dropdown. For
++                    cash, Exact Amount is set for you. Quick Pay rounds up to the next
++                    five. $20, $50 and $100 are quick amounts, and Custom Amount opens
++                    a keypad. The change is shown. Save Sale records the payment. Cancel
++                    goes back without recording anything.
++                </Bullet>
++            </div>
++
++            <div style={section}>
++                <p style={sectionTitle}>Manage Tables (from the menu)</p>
++                <Bullet>
++                    Shows every open table in the shop, with the staff member who
++                    opened it. Tap a table for its actions:
++                </Bullet>
++                <Bullet>
++                    <b>Transfer Table:</b> gives the table to another member of staff.
++                </Bullet>
++                <Bullet>
++                    <b>Move Items:</b> moves items to another open table. Shop managers
++                    and managers only.
++                </Bullet>
++                <Bullet>
++                    <b>Defer Table:</b> for a walk-out. The table is kept on record and
++                    not paid tonight.
++                </Bullet>
++                <Bullet>
++                    <b>Void Table:</b> for a table that should not be charged. It is
++                    recorded on the cash-up, not deleted.
+                 </Bullet>
+             </div>
+ 
+-            <div style={{ marginBottom: "16pt" }}>
++            <div style={section}>
+                 <p style={sectionTitle}>Ringing up a sale</p>
+-                <Bullet>Quick counter sale? Use Fast Sale.</Bullet>
+                 <Bullet>
+-                    Guests staying a while? Open a Table so it stays open until
+-                    they're ready to pay.
++                    One tap on a product adds one. Bottles ask for the size first.
++                </Bullet>
++                <Bullet>
++                    For several of the same thing, tap Qty, type the number, then
++                    tap the product. The next product goes back to one.
++                </Bullet>
++                <Bullet>
++                    Quick counter sale? Use Fast Sale. Guests staying a while? Open
++                    a table so it stays open until they pay.
++                </Bullet>
++            </div>
++
++            <div style={section}>
++                <p style={sectionTitle}>Kitchen and bar</p>
++                <Bullet>
++                    Kitchen items print in the kitchen as soon as you place them, or
++                    add them to a table.
++                </Bullet>
++                <Bullet>
++                    When you ring up bar items, a slip prints at the bar. The bar
++                    only hands out what is on a slip. Bartenders do not need a slip
++                    for their own sales.
++                </Bullet>
++            </div>
++
++            <div style={section}>
++                <p style={sectionTitle}>Receipts</p>
++                <Bullet>
++                    Your manager may have turned on automatic receipts. If so, the
++                    customer's receipt prints when you take payment. If not, tap
++                    Print on the ticket.
+                 </Bullet>
+             </div>
+ 
+-            <div style={{ marginBottom: "16pt" }}>
+-                <p style={sectionTitle}>
+-                    End of shift — every device, every time
+-                </p>
++            <div style={section}>
++                <p style={sectionTitle}>Syncing your sales</p>
+                 <div style={box}>
+-                    <p style={{ fontWeight: 700, margin: "0 0 4pt" }}>
+-                        Press SYNC before you clock off.
++                    <p style={{ fontWeight: 700, margin: "0 0 3pt" }}>
++                        Your sales upload by themselves every 30 minutes when the
++                        device is online.
+                     </p>
+                     <p style={{ margin: 0 }}>
+-                        Cash-up can't total your sales until your device has
+-                        synced. If you don't sync, your sales won't be counted.
++                        Still press Sync before you clock off. Cash-up cannot total
++                        your sales until they have reached the server. Open tables
++                        are not uploaded until they are closed or deferred.
+                     </p>
+                 </div>
+             </div>
+ 
+-            <div>
++            <div style={section}>
+                 <p style={sectionTitle}>Good to know</p>
+                 <Bullet>
+-                    Walked-out guest? Ask a manager to defer the table rather
+-                    than leaving it open.
++                    A table that will not be paid tonight: ask a manager to defer
++                    it, rather than leaving it open.
++                </Bullet>
++                <Bullet>
++                    Wrong table, or too much rung up? Ask a manager to move the
++                    items. They can move part of a line or the whole line.
+                 </Bullet>
+                 <Bullet>
+-                    Breakages or spills get logged as wasted stock by a manager
+-                    — it still shows on the books, so flag it rather than
+-                    letting stock quietly disappear.
++                    Breakages and spills are logged as waste by a manager. Tell
++                    them, so the stock still shows on the books.
+                 </Bullet>
+             </div>
+         </div>
+diff --git a/tests/js/ui/documents.test.jsx b/tests/js/ui/documents.test.jsx
+new file mode 100644
+index 0000000..72fac52
+--- /dev/null
++++ b/tests/js/ui/documents.test.jsx
+@@ -0,0 +1,74 @@
++// The setup guide and the staff cheat sheet describe what the app really does.
++import React from "react";
++import { render, cleanup } from "@testing-library/react";
++import QuickStartGuideContent from "@/Components/documents/QuickStartGuideContent";
++import StaffCheatSheetContent from "@/Components/documents/StaffCheatSheetContent";
++
++afterEach(cleanup);
++
++const text = (node) => render(node).container.textContent;
++
++describe("Quick Start guide", () => {
++    const t = text(<QuickStartGuideContent />);
++
++    it("covers the five roles that exist today", () => {
++        for (const role of ["Owner", "Shop Manager", "Manager", "Cashier", "Bartender", "Waiter", "Staff"]) {
++            expect(t).toContain(role);
++        }
++    });
++
++    it("describes the device, kitchen, bar and receipt features", () => {
++        for (const phrase of [
++            "This is the kitchen device",
++            "This is the bar device",
++            "A printer is connected to this device",
++            "automatic receipts",
++            "Reset Terminal",
++            "every 30 minutes",
++            "move items between open tables",
++        ]) {
++            expect(t).toContain(phrase);
++        }
++    });
++
++    it("has four pages with the page count in each footer", () => {
++        expect(t).toContain("Page 1 of 4");
++        expect(t).toContain("Page 4 of 4");
++    });
++
++    it("uses no dashes", () => {
++        expect(t).not.toMatch(/[—–]/);
++    });
++});
++
++describe("staff cheat sheet", () => {
++    const t = text(<StaffCheatSheetContent />);
++
++    it("says sync is automatic every 30 minutes, and still press Sync before clocking off", () => {
++        expect(t).toContain("every 30 minutes");
++        expect(t).toContain("Still press Sync before you clock off");
++        expect(t).not.toContain("Press SYNC before you clock off.");
++    });
++
++    it("explains the things staff now do on the till", () => {
++        for (const phrase of ["One tap on a product adds one", "Qty", "menu button", "Log out", "bar", "Reset Terminal", "move the items"]) {
++            expect(t).toContain(phrase);
++        }
++    });
++
++    it("says where the controls are on a phone and on a tablet", () => {
++        for (const phrase of ["Phone (narrower than a tablet)", "top right", "table icon", "bar at the bottom", "right end of the category tabs", "under the ticket"]) {
++            expect(t).toContain(phrase);
++        }
++    });
++
++    it("explains each button on the till and in table management", () => {
++        for (const phrase of ["Fast Sale", "Open Table", "Update Table", "Close Table", "Save Sale", "Quick Pay", "Exact Amount", "Custom Amount", "Transfer Table", "Move Items", "Defer Table", "Void Table"]) {
++            expect(t).toContain(phrase);
++        }
++    });
++
++    it("uses no dashes", () => {
++        expect(t).not.toMatch(/[—–]/);
++    });
++});
+diff --git a/tests/js/ui/slips.test.jsx b/tests/js/ui/slips.test.jsx
+new file mode 100644
+index 0000000..e57cb16
+--- /dev/null
++++ b/tests/js/ui/slips.test.jsx
+@@ -0,0 +1,56 @@
++// Every printed slip has the shop's own name at the top and "Mom & Pop POS" at the
++// bottom, and never the brand name where the shop name should be.
++
++import React from "react";
++import fs from "fs";
++import path from "path";
++import { render, cleanup } from "@testing-library/react";
++import { BillTemplate } from "@/Components/Sales/BillTemplate";
++import { ReceiptTemplate } from "@/Components/Shared/ReceiptTemplate";
++import { KitchenTicket } from "@/Components/Sales/KitchenTicket";
++
++const items = [{ quantity: 2, name: "Castle Lager", subtotal: 5.2, metadata: { type: "unit" } }];
++const slips = {
++    "bill": (shopName) => <BillTemplate shopName={shopName} title="Receipt" date="13/07/2026" staff="Tendai" items={items} totals={{ total: 5.2 }} />,
++    "receipt": (shopName) => <ReceiptTemplate shopName={shopName} title="Receipt" date="13/07/2026" staff="Tendai" items={items} totals={{ total: 5.2 }} />,
++    "kitchen": (shopName) => <KitchenTicket shopName={shopName} tableName="Patio 2" staff="Tendai" time="19:42" items={items} />,
++};
++
++afterEach(cleanup);
++
++describe.each(Object.keys(slips))("%s slip", (name) => {
++    it("prints the shop's name at the top", () => {
++        const { container } = render(slips[name]("Harare Central"));
++        const text = container.textContent;
++        expect(text.indexOf("Harare Central")).toBeGreaterThanOrEqual(0);
++        expect(text.indexOf("Harare Central")).toBeLessThan(text.indexOf("Castle Lager"));
++    });
++
++    it("prints Mom & Pop POS at the bottom", () => {
++        const { container } = render(slips[name]("Harare Central"));
++        const text = container.textContent;
++        expect(text).toContain("Mom & Pop POS");
++        expect(text.lastIndexOf("Mom & Pop POS")).toBeGreaterThan(text.indexOf("Castle Lager"));
++    });
++
++    it("never puts the brand where the shop name goes", () => {
++        const { container } = render(slips[name](""));
++        const text = container.textContent;
++        expect(text.startsWith("Mom & Pop POS")).toBe(false);
++        expect(container.querySelector("h1")).toBeNull(); // no name, so no heading
++        expect(text).toContain("Mom & Pop POS"); // the footer still shows
++    });
++});
++
++describe("no slip uses a made-up shop name", () => {
++    const root = path.resolve(__dirname, "../../../resources/js");
++    const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
++
++    it("the till does not print 'My Shop'", () => {
++        expect(read("Components/Sales/TerminalPointOfSale.jsx")).not.toContain("My Shop");
++    });
++
++    it("the device layer does not fall back to the brand as the shop name", () => {
++        expect(read("Components/Devices/DeviceSyncProvider.jsx")).not.toContain('"Mom&Pop POS"');
++    });
++});
+diff --git a/tests/js/ui/till.test.jsx b/tests/js/ui/till.test.jsx
+new file mode 100644
+index 0000000..8bc94c5
+--- /dev/null
++++ b/tests/js/ui/till.test.jsx
+@@ -0,0 +1,96 @@
++// The till's product grid and the quantity rules, plus the till compiling with
++// its new layout. One tap adds one item; the Qty keypad sets the next one only.
++
++import "fake-indexeddb/auto";
++import React, { useState } from "react";
++import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
++import ProductGrid from "@/Components/Sales/Partials/ProductGrid";
++import { ThemeProvider, useTheme } from "@/Components/Shell/ThemeProvider";
++
++const products = [
++    { id: "p-castle", name: "Castle Lager", selling_price: 2.6 },
++    { id: "p-chips", name: "Loaded Chips", selling_price: 4 },
++    { id: "p-shot", name: "Gin", selling_price: 2, bottle_specs: { bottle_selling_price: 40 } },
++];
++
++// Holds the quantity the way the till does, so the reset is tested for real.
++function Harness({ addToCart }) {
++    const [qty, setQty] = useState(1);
++    return (
++        <>
++            <div data-testid="qty">{qty}</div>
++            <ProductGrid
++                filteredProducts={products}
++                addToCart={addToCart}
++                activeColorClass="bg-blue-600"
++                quantity={qty}
++                onQuantityUsed={() => setQty(1)}
++            />
++            <button onClick={() => setQty(3)}>set-3</button>
++        </>
++    );
++}
++
++afterEach(cleanup);
++
++describe("product grid", () => {
++    it("one tap adds one of the product", () => {
++        const add = vi.fn();
++        render(<Harness addToCart={add} />);
++        fireEvent.click(screen.getByText("Castle Lager"));
++        expect(add).toHaveBeenCalledTimes(1);
++        expect(add).toHaveBeenCalledWith(products[0], { type: "unit" }, 1);
++    });
++
++    it("the quantity set in advance applies to the next product only", () => {
++        const add = vi.fn();
++        render(<Harness addToCart={add} />);
++        fireEvent.click(screen.getByText("set-3"));
++        fireEvent.click(screen.getByText("Castle Lager"));
++        expect(add).toHaveBeenLastCalledWith(products[0], { type: "unit" }, 3);
++        expect(screen.getByTestId("qty").textContent).toBe("1");
++        fireEvent.click(screen.getByText("Loaded Chips"));
++        expect(add).toHaveBeenLastCalledWith(products[1], { type: "unit" }, 1);
++    });
++
++    it("a sized product (bottle) opens the size choice instead of adding straight away", () => {
++        const add = vi.fn();
++        render(<Harness addToCart={add} />);
++        fireEvent.click(screen.getByText("Gin"));
++        expect(add).not.toHaveBeenCalled();
++        const dialog = screen.getByText("Shot").closest("div.fixed") || document.body;
++        expect(within(dialog).getByText("Double")).toBeTruthy();
++    });
++
++    it("every tile is a real touch target on a phone (at least 64px tall)", () => {
++        render(<Harness addToCart={() => {}} />);
++        const tile = screen.getByText("Castle Lager").closest("button");
++        expect(tile.className).toMatch(/min-h-\[64px\]/);
++        expect(tile.className).toMatch(/sm:min-h-\[84px\]/);
++        expect(tile.className).toMatch(/lg:min-h-\[96px\]/);
++    });
++});
++
++describe("theme switch tells the till", () => {
++    it("choosing a theme fires the event the till listens for", () => {
++        window.matchMedia = vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
++        localStorage.clear();
++        const heard = vi.fn();
++        window.addEventListener("terminal-theme-changed", heard);
++        const Btn = () => {
++            const { setTheme } = useTheme();
++            return <button onClick={() => setTheme("dark")}>go</button>;
++        };
++        render(<ThemeProvider><Btn /></ThemeProvider>);
++        fireEvent.click(screen.getByText("go"));
++        expect(heard).toHaveBeenCalled();
++        window.removeEventListener("terminal-theme-changed", heard);
++    });
++});
++
++describe("the till compiles and exports its component", () => {
++    it("loads", async () => {
++        const mod = await import("@/Components/Sales/TerminalPointOfSale");
++        expect(typeof mod.default).toBe("function");
++    });
++});
+diff --git a/tests/js/ui/tillFlow.test.jsx b/tests/js/ui/tillFlow.test.jsx
+new file mode 100644
+index 0000000..5da28be
+--- /dev/null
++++ b/tests/js/ui/tillFlow.test.jsx
+@@ -0,0 +1,104 @@
++// The real till, rendered: phone layout (expanding ticket, floating Qty and
++// table buttons, no swipe) and the Qty keypad, plus the tablet layout.
++import "fake-indexeddb/auto";
++import React from "react";
++import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react";
++import { __state } from "@inertiajs/react";
++import TerminalPointOfSale from "@/Components/Sales/TerminalPointOfSale";
++import { db } from "@/Utils/db";
++
++const catalog = {
++    menu: [
++        {
++            id: "c1",
++            name: "Drinks",
++            products: [
++                { id: "p1", name: "Castle Lager", selling_price: 2.6, cost_price: 1 },
++                { id: "p2", name: "Loaded Chips", selling_price: 4, cost_price: 1 },
++            ],
++        },
++    ],
++    shot_sizes: [],
++};
++
++beforeEach(async () => {
++    localStorage.clear();
++    localStorage.setItem("terminal_shop_id", "shop-1");
++    await db.catalogs.clear();
++    __state.props = { auth: { user: { id: "u1", name: "Tendai", shop_id: "shop-1", role: "cashier" } } };
++    globalThis.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => catalog }));
++    window.matchMedia = vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
++    globalThis.RTCPeerConnection = class {};
++});
++afterEach(() => {
++    cleanup();
++    delete globalThis.RTCPeerConnection;
++});
++
++const till = () => render(<TerminalPointOfSale />);
++
++describe("phone layout", () => {
++    it("has the floating Qty and open tables buttons, and no swipe", async () => {
++        const { container } = till();
++        await screen.findByText("Castle Lager");
++        expect(screen.getByLabelText("View open tables")).toBeTruthy();
++        expect(screen.getByLabelText(/Quantity 1\. Tap to set how many/)).toBeTruthy();
++        // no swipe pager left in the phone layout
++        expect(container.innerHTML).not.toMatch(/activeView|swipe/i);
++    });
++
++    it("one tap adds one item to the ticket", async () => {
++        till();
++        fireEvent.click(await screen.findByText("Castle Lager"));
++        await waitFor(() => expect(screen.getByText(/1 item/)).toBeTruthy());
++    });
++
++    it("the ticket is a bar that expands when tapped, and never opens by itself", async () => {
++        till();
++        fireEvent.click(await screen.findByText("Castle Lager"));
++        const bar = await screen.findByRole("button", { expanded: false });
++        expect(bar.getAttribute("aria-expanded")).toBe("false");
++        fireEvent.click(bar);
++        expect(bar.getAttribute("aria-expanded")).toBe("true");
++        fireEvent.click(bar);
++        expect(bar.getAttribute("aria-expanded")).toBe("false");
++    });
++
++    it("Qty opens the keypad; the number sets how many the next product adds, then it resets", async () => {
++        till();
++        await screen.findByText("Castle Lager");
++        fireEvent.click(screen.getByLabelText(/Quantity 1\. Tap to set how many/));
++        expect(screen.getByText("How many?")).toBeTruthy();
++        // type 3 on the keypad
++        const key3 = screen.getByText("3", { selector: "button, [role=button]" });
++        fireEvent.click(key3);
++        const ok = screen.queryByText(/^OK$|^Enter$|^Done$|^Confirm$/i);
++        if (ok) fireEvent.click(ok);
++        await waitFor(() => expect(screen.queryByText("How many?")).toBeNull());
++        expect(screen.getByLabelText(/Quantity 3\./)).toBeTruthy();
++        fireEvent.click(screen.getByText("Castle Lager"));
++        await waitFor(() => expect(screen.getByText(/3 items/)).toBeTruthy());
++        expect(screen.getByLabelText(/Quantity 1\./)).toBeTruthy();
++    });
++});
++
++describe("tablet and larger", () => {
++    beforeEach(() => {
++        window.matchMedia = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
++    });
++
++    it("shows the normal View My Open Tables button and the Qty button beside the tabs, not the floating phone buttons", async () => {
++        till();
++        await screen.findByText("Castle Lager");
++        expect(screen.getByText("View My Open Tables")).toBeTruthy();
++        expect(screen.queryByLabelText("View open tables")).toBeNull();
++        expect(screen.getAllByLabelText(/Quantity 1\. Tap to set how many/).length).toBe(1);
++    });
++
++    it("each product appears once, so the grid is not duplicated", async () => {
++        till();
++        await screen.findByText("Castle Lager");
++        expect(screen.getAllByText("Castle Lager").length).toBe(1);
++        expect(screen.getAllByText("Loaded Chips").length).toBe(1);
++    });
++});

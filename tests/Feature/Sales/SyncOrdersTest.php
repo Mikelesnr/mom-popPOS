@@ -235,4 +235,135 @@ class SyncOrdersTest extends TestCase
         $this->assertDatabaseHas('tables', ['id' => $closedTableId, 'payment_method' => 'ecocash', 'status' => 'closed']);
         $this->assertDatabaseHas('tables', ['id' => $voidTableId, 'status' => 'void']);
     }
+
+    public function test_sync_orders_deducts_shot_double_and_bottle_and_snapshots_bottle_cost(): void
+    {
+        $f = $this->fixture();
+        $gin = $this->product($f, 'Tanqueray', 60, 1.00, bottle: true);
+        // Set full bottle cost_price to 30.00 while shot unit_cost is 1.00
+        $gin->update(['cost_price' => 30.00]);
+
+        $shotItemId = (string) Str::uuid();
+        $doubleItemId = (string) Str::uuid();
+        $bottleItemId = (string) Str::uuid();
+
+        $this->actingAs($f['cashier'])
+            ->postJson('/sales/sync-orders', [
+                'orders' => [[
+                    'id' => (string) Str::uuid(),
+                    'shift_id' => $f['shift']->id,
+                    'user_id' => $f['cashier']->id,
+                    'total_amount' => 60.00,
+                    'payment_method' => 'cash',
+                    'status' => 'paid',
+                    'created_at' => now()->toISOString(),
+                    'items' => [
+                        [
+                            'id' => $shotItemId,
+                            'product_id' => $gin->id,
+                            'name' => 'Tanqueray',
+                            'quantity' => 2, // 2 shots
+                            'unit_price' => 3.00,
+                            'subtotal' => 6.00,
+                            'metadata' => ['type' => 'shot'],
+                        ],
+                        [
+                            'id' => $doubleItemId,
+                            'product_id' => $gin->id,
+                            'name' => 'Tanqueray',
+                            'quantity' => 1, // 2 shots
+                            'unit_price' => 6.00,
+                            'subtotal' => 6.00,
+                            'metadata' => ['type' => 'double'],
+                        ],
+                        [
+                            'id' => $bottleItemId,
+                            'product_id' => $gin->id,
+                            'name' => 'Tanqueray',
+                            'quantity' => 1, // 750ml / 25ml = 30 shots
+                            'unit_price' => 45.00,
+                            'subtotal' => 45.00,
+                            'metadata' => ['type' => 'bottle'],
+                        ],
+                    ],
+                ]],
+            ])
+            ->assertOk();
+
+        // 60 - 2 - 2 - 30 = 26 shots remaining
+        $this->assertEqualsWithDelta(26.0, (float) $gin->stock->fresh()->quantity_on_hand, 0.001);
+        $this->assertEqualsWithDelta(1.00, (float) OrderItem::findOrFail($shotItemId)->unit_cost_at_sale, 0.001);
+        $this->assertEqualsWithDelta(30.00, (float) OrderItem::findOrFail($bottleItemId)->unit_cost_at_sale, 0.001);
+    }
+
+    public function test_sync_orders_and_tables_reject_empty_arrays_with_422(): void
+    {
+        $f = $this->fixture();
+
+        $this->actingAs($f['cashier'])->postJson('/sales/sync-orders', ['orders' => []])->assertStatus(422);
+        $this->actingAs($f['cashier'])->postJson('/sales/sync-tables', ['tables' => []])->assertStatus(422);
+    }
+
+    public function test_sync_tables_resolves_stale_or_recipe_id_to_recipe_product_and_deducts_ingredients(): void
+    {
+        $f = $this->fixture();
+        $steak = $this->product($f, 'Tbone Steak 250g', 10, 4.00);
+        $potatoes = $this->product($f, 'Potatoes 1kg', 10, 1.00);
+        $steakAndChips = $this->product($f, 'Steak & Chips', 0, 0);
+
+        $recipe = Recipe::create([
+            'shop_id' => $f['shop']->id,
+            'product_id' => $steakAndChips->id,
+            'name' => 'Steak & Chips',
+            'is_active' => true,
+            'is_kitchen' => true,
+        ]);
+        RecipeIngredient::create(['recipe_id' => $recipe->id, 'ingredient_product_id' => $steak->id, 'quantity' => 1]);
+        RecipeIngredient::create(['recipe_id' => $recipe->id, 'ingredient_product_id' => $potatoes->id, 'quantity' => 0.3]);
+
+        $staleItemId = (string) Str::uuid();
+        $recipeIdItemId = (string) Str::uuid();
+
+        $this->actingAs($f['cashier'])
+            ->postJson('/sales/sync-tables', [
+                'tables' => [[
+                    'id' => (string) Str::uuid(),
+                    'shift_id' => $f['shift']->id,
+                    'user_id' => $f['cashier']->id,
+                    'name' => 'Table 1',
+                    'total_amount' => 24.00,
+                    'payment_method' => ['method' => 'cash'],
+                    'status' => 'closed',
+                    'created_at' => now()->toISOString(),
+                    'items' => [
+                        [
+                            'id' => $staleItemId,
+                            // Stale pre-reseed product UUID
+                            'product_id' => (string) Str::uuid(),
+                            'name' => 'Steak & Chips',
+                            'quantity' => 1,
+                            'unit_price' => 12.00,
+                            'subtotal' => 12.00,
+                            'metadata' => ['type' => 'unit'],
+                        ],
+                        [
+                            'id' => $recipeIdItemId,
+                            // Recipe ID passed instead of product_id
+                            'product_id' => $recipe->id,
+                            'name' => 'Steak & Chips',
+                            'quantity' => 1,
+                            'unit_price' => 12.00,
+                            'subtotal' => 12.00,
+                            'metadata' => ['type' => 'unit'],
+                        ],
+                    ],
+                ]],
+            ])
+            ->assertOk();
+
+        $this->assertSame($steakAndChips->id, OrderItem::findOrFail($staleItemId)->product_id);
+        $this->assertSame($steakAndChips->id, OrderItem::findOrFail($recipeIdItemId)->product_id);
+        $this->assertEqualsWithDelta(8.0, (float) $steak->stock->fresh()->quantity_on_hand, 0.001);
+        $this->assertEqualsWithDelta(9.4, (float) $potatoes->stock->fresh()->quantity_on_hand, 0.001);
+    }
 }

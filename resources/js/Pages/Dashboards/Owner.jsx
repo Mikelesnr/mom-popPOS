@@ -3,6 +3,7 @@ import { Head, usePage } from "@inertiajs/react";
 
 import ShopList from "@/Components/Shop/ShopList";
 import CreateShopForm from "@/Components/Shop/CreateShopForm";
+import ShopExports from "@/Components/Shop/ShopExports";
 
 export default function Owner() {
     const { props } = usePage();
@@ -56,6 +57,8 @@ export default function Owner() {
 
                 {/* Shops + staff management */}
                 <ShopList shops={shops || []} authRole={auth.user.role} />
+
+                <ShopExports shops={shops || []} />
             </div>
         </div>
     );

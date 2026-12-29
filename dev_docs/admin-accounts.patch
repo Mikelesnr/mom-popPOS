@@ -1,0 +1,2751 @@
+diff --git a/app/Http/Controllers/Accountant/AccountantController.php b/app/Http/Controllers/Accountant/AccountantController.php
+new file mode 100644
+index 0000000..72d373d
+--- /dev/null
++++ b/app/Http/Controllers/Accountant/AccountantController.php
+@@ -0,0 +1,134 @@
++<?php
++
++namespace App\Http\Controllers\Accountant;
++
++use App\Http\Controllers\Controller;
++use App\Models\AdminLicenseEvent;
++use App\Models\LicenseExceptionRequest;
++use App\Models\Shop;
++use App\Services\ShopLicensing;
++use Illuminate\Http\Request;
++use Illuminate\Support\Facades\DB;
++use Illuminate\Support\Facades\Gate;
++use Illuminate\Support\Facades\Mail;
++
++/**
++ * The accountant's view of shop accounts: who has paid, who is overdue, and the
++ * actions that go with it. Accountants can warn shops, record a payment, and ask
++ * the admin for an exception. Only the admin approves exceptions.
++ */
++class AccountantController extends Controller
++{
++    public function index(Request $request)
++    {
++        Gate::authorize('system-accountant');
++
++        $shops = Shop::with(['license', 'owners'])->orderBy('name')->get()->map(function (Shop $shop) {
++            $license = $shop->license;
++            $status = !$license ? 'none' : ($license->isCurrentlyValid() ? 'active' : 'expired');
++
++            return [
++                'id' => $shop->id,
++                'name' => $shop->name,
++                'owners' => $shop->owners->pluck('email')->values(),
++                'status' => $status,
++                'expires_at' => $license?->expiresAt()?->toDateString(),
++                'days_remaining' => $status === 'active' ? $license->daysRemaining() : null,
++                'pending_request' => LicenseExceptionRequest::where('shop_id', $shop->id)
++                    ->where('status', 'pending')->exists(),
++            ];
++        })->values();
++
++        $requests = LicenseExceptionRequest::with('shop:id,name')
++            ->where('requested_by', $request->user()->id)
++            ->latest()
++            ->limit(50)
++            ->get()
++            ->map(fn ($r) => [
++                'id' => $r->id,
++                'shop' => $r->shop?->name,
++                'days' => $r->days,
++                'reason' => $r->reason,
++                'status' => $r->status,
++                'decision_note' => $r->decision_note,
++                'created_at' => optional($r->created_at)->toDateTimeString(),
++            ]);
++
++        return response()->json(['shops' => $shops, 'my_requests' => $requests]);
++    }
++
++    public function warn(Request $request, Shop $shop)
++    {
++        Gate::authorize('system-accountant');
++
++        $validated = $request->validate([
++            'message' => ['nullable', 'string', 'max:1000'],
++        ]);
++
++        $emails = $shop->owners()->pluck('email')->filter()->values();
++        abort_if($emails->isEmpty(), 422, 'This shop has no owner with an email address.');
++
++        $license = $shop->license;
++        $expiry = $license?->expiresAt()?->toDateString();
++        $body = $validated['message'] ?? (
++            $license
++                ? "Your Mom & Pop POS subscription for {$shop->name} ended on {$expiry}. Please make your payment to keep trading without interruption."
++                : "Your Mom & Pop POS subscription for {$shop->name} has not been set up yet. Please contact us to activate it."
++        );
++
++        foreach ($emails as $email) {
++            Mail::raw($body, fn ($m) => $m->to($email)->subject("Mom & Pop POS: payment reminder for {$shop->name}"));
++        }
++
++        $status = !$license ? 'none' : ($license->isCurrentlyValid() ? 'active' : 'inactive');
++        AdminLicenseEvent::create([
++            'shop_id' => $shop->id,
++            'admin_user_id' => $request->user()->id,
++            'action' => 'warning_sent',
++            'days' => 0,
++            'previous_status' => $status,
++            'new_status' => $status,
++            'previous_expires_at' => $expiry,
++            'new_expires_at' => $expiry,
++        ]);
++
++        return response()->json(['sent_to' => $emails->count()]);
++    }
++
++    /** Record a payment the accountant has received: adds the paid days. */
++    public function recordPayment(Request $request, Shop $shop)
++    {
++        Gate::authorize('system-accountant');
++
++        $validated = $request->validate([
++            'days' => ['required', 'integer', 'min:1', 'max:3650'],
++        ]);
++
++        $license = ShopLicensing::extend($shop, (int) $validated['days'], $request->user(), 'payment_recorded');
++
++        return response()->json(['expires_at' => $license->expiresAt()->toDateString()]);
++    }
++
++    /** Ask the admin for extra days for a shop outside the normal terms. */
++    public function requestException(Request $request, Shop $shop)
++    {
++        Gate::authorize('system-accountant');
++
++        $validated = $request->validate([
++            'days' => ['required', 'integer', 'min:1', 'max:365'],
++            'reason' => ['required', 'string', 'min:5', 'max:1000'],
++        ]);
++
++        DB::table('license_exception_requests')->insert([
++            'shop_id' => $shop->id,
++            'requested_by' => $request->user()->id,
++            'days' => $validated['days'],
++            'reason' => $validated['reason'],
++            'status' => 'pending',
++            'created_at' => now(),
++            'updated_at' => now(),
++        ]);
++
++        return response()->json(['requested' => true], 201);
++    }
++}
+diff --git a/app/Http/Controllers/Admin/AdminUserController.php b/app/Http/Controllers/Admin/AdminUserController.php
+index 2ba5d97..1bbb06a 100644
+--- a/app/Http/Controllers/Admin/AdminUserController.php
++++ b/app/Http/Controllers/Admin/AdminUserController.php
+@@ -89,17 +89,33 @@ public function store(Request $request)
+             abort(403, 'You do not have permission to create that role.');
+         }
+ 
+-        $validated = $this->validateUserInput($request);
++        $validated = $request->validate([
++            'name' => ['required', 'string', 'max:255'],
++            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', Rule::unique('users')],
++        ]);
++
++        // The admin never sees or chooses the password. A temporary one is emailed,
++        // and the user must set their own before they can use the system.
++        $temporary = \Illuminate\Support\Str::password(14);
+ 
+         $user = User::create([
+             'name' => $validated['name'],
+             'email' => $validated['email'],
+-            'password' => Hash::make($validated['password']),
++            'password' => Hash::make($temporary),
+             'role' => UserRole::from($request->role),
+             'shop_id' => null,
+             'email_verified_at' => now(),
++            'must_change_password' => true,
+         ]);
+ 
++        \Illuminate\Support\Facades\Mail::raw(
++            "Hello {$user->name},\n\nA Mom & Pop POS staff account has been created for you.\n\n"
++            . "Sign in at " . url('/login') . " with:\nEmail: {$user->email}\nTemporary password: {$temporary}\n\n"
++            . "You will be asked to choose your own password when you first sign in. "
++            . "If you forget it later, use Forgot password on the sign-in page.",
++            fn ($m) => $m->to($user->email)->subject('Your Mom & Pop POS account'),
++        );
++
+         return response()->json([
+             'id' => $user->id,
+             'name' => $user->name,
+@@ -183,6 +199,10 @@ public function destroy(Request $request, User $user)
+ 
+         $me = $request->user();
+ 
++        if ($user->id === $me->id) {
++            abort(422, 'You cannot remove your own account.');
++        }
++
+         if ($user->isRootAdmin()) {
+             abort(403, 'The root administrator cannot be deleted.');
+         }
+diff --git a/app/Http/Controllers/Admin/ExceptionRequestController.php b/app/Http/Controllers/Admin/ExceptionRequestController.php
+new file mode 100644
+index 0000000..89d27c3
+--- /dev/null
++++ b/app/Http/Controllers/Admin/ExceptionRequestController.php
+@@ -0,0 +1,72 @@
++<?php
++
++namespace App\Http\Controllers\Admin;
++
++use App\Http\Controllers\Controller;
++use App\Models\LicenseExceptionRequest;
++use App\Services\ShopLicensing;
++use Illuminate\Http\Request;
++use Illuminate\Support\Facades\DB;
++use Illuminate\Support\Facades\Gate;
++
++/** The admin's list of exception requests from accountants, and the decisions. */
++class ExceptionRequestController extends Controller
++{
++    public function index()
++    {
++        Gate::authorize('system-admin');
++
++        $rows = LicenseExceptionRequest::with('shop:id,name', 'requester:id,name')
++            ->where('status', 'pending')
++            ->oldest()
++            ->get()
++            ->map(fn ($r) => [
++                'id' => $r->id,
++                'shop' => $r->shop?->name,
++                'shop_id' => $r->shop_id,
++                'requested_by' => $r->requester?->name,
++                'days' => $r->days,
++                'reason' => $r->reason,
++                'created_at' => optional($r->created_at)->toDateTimeString(),
++            ]);
++
++        return response()->json(['requests' => $rows]);
++    }
++
++    public function approve(Request $request, LicenseExceptionRequest $exception)
++    {
++        Gate::authorize('system-admin');
++        abort_unless($exception->status === 'pending', 422, 'This request has already been decided.');
++
++        $validated = $request->validate(['decision_note' => ['nullable', 'string', 'max:1000']]);
++
++        DB::transaction(function () use ($exception, $request, $validated) {
++            $exception->update([
++                'status' => 'approved',
++                'decided_by' => $request->user()->id,
++                'decided_at' => now(),
++                'decision_note' => $validated['decision_note'] ?? null,
++            ]);
++            ShopLicensing::extend($exception->shop, $exception->days, $request->user(), 'exception_approved');
++        });
++
++        return response()->json(['approved' => true]);
++    }
++
++    public function deny(Request $request, LicenseExceptionRequest $exception)
++    {
++        Gate::authorize('system-admin');
++        abort_unless($exception->status === 'pending', 422, 'This request has already been decided.');
++
++        $validated = $request->validate(['decision_note' => ['nullable', 'string', 'max:1000']]);
++
++        $exception->update([
++            'status' => 'denied',
++            'decided_by' => $request->user()->id,
++            'decided_at' => now(),
++            'decision_note' => $validated['decision_note'] ?? null,
++        ]);
++
++        return response()->json(['denied' => true]);
++    }
++}
+diff --git a/app/Http/Controllers/Devices/DeviceSignalController.php b/app/Http/Controllers/Devices/DeviceSignalController.php
+index d21e8df..cf0fb34 100644
+--- a/app/Http/Controllers/Devices/DeviceSignalController.php
++++ b/app/Http/Controllers/Devices/DeviceSignalController.php
+@@ -53,11 +53,36 @@ public function poll(Request $request)
+             'can_print' => ['sometimes', 'boolean'],
+             'is_kitchen' => ['sometimes', 'boolean'],
+             'is_bar' => ['sometimes', 'boolean'],
++            'last_sync_at' => ['sometimes', 'nullable', 'date'],
+         ]);
+ 
+         $shopId = $user->shop_id;
+         $deviceId = $data['device_id'];
+ 
++        // A device management removed is refused, whatever shop it now claims.
++        $existing = \App\Models\ShopDevice::query()->find($deviceId);
++        if ($existing?->isBlacklisted()) {
++            return response()->json([
++                'error' => 'device_blacklisted',
++                'message' => 'This device has been removed from the shop.',
++            ], 403);
++        }
++
++        // Keep the server's record of this device up to date.
++        \App\Models\ShopDevice::query()->updateOrCreate(
++            ['device_id' => $deviceId],
++            [
++                'shop_id' => $shopId,
++                'name' => $data['name'] ?? null,
++                'user_name' => $user->name,
++                'can_print' => (bool) ($data['can_print'] ?? false),
++                'is_kitchen' => (bool) ($data['is_kitchen'] ?? false),
++                'is_bar' => (bool) ($data['is_bar'] ?? false),
++                'last_seen_at' => now(),
++                'last_sync_at' => $data['last_sync_at'] ?? $existing?->last_sync_at,
++            ],
++        );
++
+         Cache::put($this->presenceKey($shopId, $deviceId), [
+             'device_id' => $deviceId,
+             'name' => $data['name'] ?? 'Device ' . strtoupper(substr($deviceId, 0, 4)),
+diff --git a/app/Http/Controllers/Devices/ShopDeviceController.php b/app/Http/Controllers/Devices/ShopDeviceController.php
+new file mode 100644
+index 0000000..279fd46
+--- /dev/null
++++ b/app/Http/Controllers/Devices/ShopDeviceController.php
+@@ -0,0 +1,70 @@
++<?php
++
++namespace App\Http\Controllers\Devices;
++
++use App\Http\Controllers\Controller;
++use App\Models\Shop;
++use App\Models\ShopDevice;
++use Illuminate\Http\Request;
++use Illuminate\Support\Facades\Cache;
++use Illuminate\Support\Facades\Gate;
++
++/**
++ * Management's view of the devices in a shop: who has them, whether they are
++ * online, when they last synced, and removing them.
++ *
++ * Owners, shop managers and managers can use these (gate "management" with the
++ * shop). IT staff get their own screens later.
++ */
++class ShopDeviceController extends Controller
++{
++    public function index(Request $request, Shop $shop)
++    {
++        Gate::authorize('management', $shop->id);
++
++        $devices = ShopDevice::query()
++            ->where('shop_id', $shop->id)
++            ->orderByDesc('last_seen_at')
++            ->get()
++            ->map(fn (ShopDevice $d) => [
++                'device_id' => $d->device_id,
++                'name' => $d->name,
++                'user_name' => $d->user_name,
++                'is_kitchen' => $d->is_kitchen,
++                'is_bar' => $d->is_bar,
++                'can_print' => $d->can_print,
++                'online' => $d->isOnline(),
++                'last_seen_at' => optional($d->last_seen_at)->toIso8601String(),
++                'last_sync_at' => optional($d->last_sync_at)->toIso8601String(),
++                'removed' => $d->isBlacklisted(),
++            ])
++            ->values();
++
++        return response()->json(['devices' => $devices]);
++    }
++
++    /**
++     * Remove a device from the shop. It is blacklisted: the next time it talks
++     * to the server (poll or sales upload) it is refused and clears its shop data.
++     */
++    public function wipe(Request $request, Shop $shop, string $device)
++    {
++        Gate::authorize('management', $shop->id);
++
++        $row = ShopDevice::query()
++            ->where('shop_id', $shop->id)
++            ->whereKey($device)
++            ->firstOrFail();
++
++        $row->update([
++            'blacklisted_at' => now(),
++            'blacklisted_by' => $request->user()->id,
++        ]);
++
++        // Drop its presence and any waiting set-up messages straight away.
++        Cache::forget("mesh:{$shop->id}:presence:{$device}");
++        Cache::forget("mesh:{$shop->id}:mail:{$device}");
++
++        return response()->json(['removed' => true, 'device_id' => $device]);
++    }
++}
+diff --git a/app/Http/Controllers/Sales/ShopExportController.php b/app/Http/Controllers/Sales/ShopExportController.php
+new file mode 100644
+index 0000000..1b005f3
+--- /dev/null
++++ b/app/Http/Controllers/Sales/ShopExportController.php
+@@ -0,0 +1,87 @@
++<?php
++
++namespace App\Http\Controllers\Sales;
++
++use App\Http\Controllers\Controller;
++use App\Models\Shop;
++use Illuminate\Http\Request;
++use Illuminate\Support\Carbon;
++use Illuminate\Support\Facades\DB;
++use Illuminate\Support\Facades\Gate;
++use Symfony\Component\HttpFoundation\StreamedResponse;
++
++/**
++ * Spreadsheet (CSV) exports, so a shop is never locked in to the app. Owners,
++ * shop managers and managers of the shop may download them.
++ */
++class ShopExportController extends Controller
++{
++    public function sales(Request $request, Shop $shop): StreamedResponse
++    {
++        Gate::authorize('management', $shop->id);
++        [$from, $to] = $this->range($request);
++
++        $orders = DB::table('orders')
++            ->join('shifts', 'orders.shift_id', '=', 'shifts.id')
++            ->where('shifts.shop_id', $shop->id)
++            ->whereBetween('orders.created_at', [$from, $to])
++            ->get(['orders.created_at', 'orders.total_amount', 'orders.payment_method', 'orders.status'])
++            ->map(fn ($r) => ['Sale', $r->created_at, '', $r->total_amount, $r->payment_method, $r->status]);
++
++        $tables = DB::table('open_tables')
++            ->join('shifts', 'open_tables.shift_id', '=', 'shifts.id')
++            ->where('shifts.shop_id', $shop->id)
++            ->whereBetween('open_tables.created_at', [$from, $to])
++            ->get(['open_tables.created_at', 'open_tables.name', 'open_tables.total_amount', 'open_tables.payment_method', 'open_tables.status'])
++            ->map(fn ($r) => ['Table', $r->created_at, $r->name, $r->total_amount, $r->payment_method, $r->status]);
++
++        $rows = $orders->concat($tables)->sortBy(fn ($r) => $r[1])->values();
++
++        return $this->csv(
++            "sales-{$from->toDateString()}-to-{$to->toDateString()}.csv",
++            ['Type', 'Date', 'Table', 'Total', 'Payment method', 'Status'],
++            $rows->all(),
++        );
++    }
++
++    public function stock(Request $request, Shop $shop): StreamedResponse
++    {
++        Gate::authorize('management', $shop->id);
++
++        $rows = DB::table('products')
++            ->leftJoin('stocks', 'stocks.product_id', '=', 'products.id')
++            ->where('products.shop_id', $shop->id)
++            ->orderBy('products.name')
++            ->get([
++                'products.name', 'products.cost_price', 'products.selling_price',
++                'stocks.quantity_on_hand', 'stocks.count',
++            ])
++            ->map(fn ($r) => [$r->name, $r->cost_price, $r->selling_price, $r->quantity_on_hand ?? 0, $r->count ?? 0])
++            ->all();
++
++        return $this->csv(
++            'stock-' . now()->toDateString() . '.csv',
++            ['Product', 'Cost price', 'Selling price', 'On hand', 'Last counted'],
++            $rows,
++        );
++    }
++
++    private function range(Request $request): array
++    {
++        $to = $request->query('to') ? Carbon::parse($request->query('to'))->endOfDay() : now()->endOfDay();
++        $from = $request->query('from') ? Carbon::parse($request->query('from'))->startOfDay() : (clone $to)->subDays(30)->startOfDay();
++        return [$from, $to];
++    }
++
++    private function csv(string $filename, array $header, array $rows): StreamedResponse
++    {
++        return response()->streamDownload(function () use ($header, $rows) {
++            $out = fopen('php://output', 'w');
++            fputcsv($out, $header);
++            foreach ($rows as $row) {
++                fputcsv($out, $row);
++            }
++            fclose($out);
++        }, $filename, ['Content-Type' => 'text/csv']);
++    }
++}
+diff --git a/app/Http/Controllers/ShopController.php b/app/Http/Controllers/ShopController.php
+index 77ac8aa..1023735 100644
+--- a/app/Http/Controllers/ShopController.php
++++ b/app/Http/Controllers/ShopController.php
+@@ -82,6 +82,24 @@ public function updateShotSize(Request $request, Shop $shop)
+      * Shop-wide print behaviour. Authorization lives in routes/shops.php
+      * (managers, shop managers and the owner of this shop).
+      */
++    /**
++     * The shop's tax rate, as a percentage. Blank means no tax, and slips then
++     * show no tax line. Managers, shop managers and the owner may set it.
++     */
++    public function updateTax(Request $request, Shop $shop)
++    {
++        Gate::authorize('management', $shop->id);
++
++        $validated = $request->validate([
++            'tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
++        ]);
++
++        $shop->update(['tax_rate' => $validated['tax_rate'] ?? null]);
++        ShopPrintSettings::forget($shop->id);
++
++        return response()->json(['tax_rate' => $shop->fresh()->tax_rate]);
++    }
++
+     public function updatePrintSettings(Request $request, Shop $shop)
+     {
+         $validated = $request->validate([
+diff --git a/app/Http/Controllers/StaffController.php b/app/Http/Controllers/StaffController.php
+index d384d8a..e940d11 100644
+--- a/app/Http/Controllers/StaffController.php
++++ b/app/Http/Controllers/StaffController.php
+@@ -163,6 +163,11 @@ public function resetPin(Request $request, User $user)
+ 
+         $authUser = $request->user();
+ 
++        // Nobody resets their own PIN. A declined new PIN would reveal someone else's.
++        if ($user->id === $authUser->id) {
++            abort(403, 'You cannot reset your own PIN. Ask a manager.');
++        }
++
+         if (!in_array($user->shop_id, $authUser->getAccessibleShopIds(), true)) {
+             abort(403);
+         }
+diff --git a/app/Http/Middleware/RefuseBlacklistedDevice.php b/app/Http/Middleware/RefuseBlacklistedDevice.php
+new file mode 100644
+index 0000000..c47cfc9
+--- /dev/null
++++ b/app/Http/Middleware/RefuseBlacklistedDevice.php
+@@ -0,0 +1,32 @@
++<?php
++
++namespace App\Http\Middleware;
++
++use App\Models\ShopDevice;
++use Closure;
++use Illuminate\Http\Request;
++
++/**
++ * Refuses sales uploads from a device that management has removed. The device
++ * says who it is in the X-Device-Id header, so a removed device cannot send
++ * sales even if it is still working offline.
++ */
++class RefuseBlacklistedDevice
++{
++    public function handle(Request $request, Closure $next)
++    {
++        $deviceId = $request->header('X-Device-Id');
++
++        if ($deviceId && ShopDevice::query()
++            ->whereKey($deviceId)
++            ->whereNotNull('blacklisted_at')
++            ->exists()) {
++            return response()->json([
++                'error' => 'device_blacklisted',
++                'message' => 'This device has been removed from the shop.',
++            ], 403);
++        }
++
++        return $next($request);
++    }
++}
+diff --git a/app/Models/LicenseExceptionRequest.php b/app/Models/LicenseExceptionRequest.php
+new file mode 100644
+index 0000000..0e42e92
+--- /dev/null
++++ b/app/Models/LicenseExceptionRequest.php
+@@ -0,0 +1,29 @@
++<?php
++
++namespace App\Models;
++
++use Illuminate\Database\Eloquent\Model;
++use Illuminate\Database\Eloquent\Relations\BelongsTo;
++
++class LicenseExceptionRequest extends Model
++{
++    protected $fillable = [
++        'shop_id', 'requested_by', 'days', 'reason', 'status',
++        'decided_by', 'decided_at', 'decision_note',
++    ];
++
++    protected function casts(): array
++    {
++        return ['decided_at' => 'datetime', 'days' => 'integer'];
++    }
++
++    public function shop(): BelongsTo
++    {
++        return $this->belongsTo(Shop::class);
++    }
++
++    public function requester(): BelongsTo
++    {
++        return $this->belongsTo(User::class, 'requested_by');
++    }
++}
+diff --git a/app/Models/Shop.php b/app/Models/Shop.php
+index 9d950df..193bb49 100644
+--- a/app/Models/Shop.php
++++ b/app/Models/Shop.php
+@@ -26,6 +26,7 @@ class Shop extends Model
+         'longitude',
+         'allowed_radius',
+         'auto_print_receipts',
++        'tax_rate',
+     ];
+ 
+     /**
+diff --git a/app/Models/ShopDevice.php b/app/Models/ShopDevice.php
+new file mode 100644
+index 0000000..f2f3ab2
+--- /dev/null
++++ b/app/Models/ShopDevice.php
+@@ -0,0 +1,49 @@
++<?php
++
++namespace App\Models;
++
++use Illuminate\Database\Eloquent\Model;
++
++class ShopDevice extends Model
++{
++    protected $table = 'shop_devices';
++    protected $primaryKey = 'device_id';
++    public $incrementing = false;
++    protected $keyType = 'string';
++
++    protected $fillable = [
++        'device_id',
++        'shop_id',
++        'name',
++        'user_name',
++        'can_print',
++        'is_kitchen',
++        'is_bar',
++        'last_seen_at',
++        'last_sync_at',
++        'blacklisted_at',
++        'blacklisted_by',
++    ];
++
++    protected function casts(): array
++    {
++        return [
++            'can_print' => 'boolean',
++            'is_kitchen' => 'boolean',
++            'is_bar' => 'boolean',
++            'last_seen_at' => 'datetime',
++            'last_sync_at' => 'datetime',
++            'blacklisted_at' => 'datetime',
++        ];
++    }
++
++    public function isBlacklisted(): bool
++    {
++        return $this->blacklisted_at !== null;
++    }
++
++    public function isOnline(): bool
++    {
++        return $this->last_seen_at !== null && $this->last_seen_at->gte(now()->subSeconds(30));
++    }
++}
+diff --git a/app/Providers/AppServiceProvider.php b/app/Providers/AppServiceProvider.php
+index 3ba8b8c..9348fc2 100644
+--- a/app/Providers/AppServiceProvider.php
++++ b/app/Providers/AppServiceProvider.php
+@@ -126,6 +126,11 @@ public function boot(): void
+             return in_array($user->role, [UserRole::SYSTEM_STAFF, UserRole::SYSTEM_TECHNICIAN]);
+         });
+ 
++        // Accountants (and the system admin) work on shop accounts and payments
++        Gate::define('system-accountant', function (User $user) {
++            return in_array($user->role, [UserRole::SYSTEM_ACCOUNTANT, UserRole::SYSTEM_ADMIN], true);
++        });
++
+         // Global Platform Accounting Gate (Future-proofed global audits)
+         Gate::define('system-audit', function (User $user) {
+             if ($user->role === UserRole::SYSTEM_ADMIN)
+diff --git a/app/Services/ShopLicensing.php b/app/Services/ShopLicensing.php
+new file mode 100644
+index 0000000..a7e6f0f
+--- /dev/null
++++ b/app/Services/ShopLicensing.php
+@@ -0,0 +1,50 @@
++<?php
++
++namespace App\Services;
++
++use App\Models\AdminLicenseEvent;
++use App\Models\Shop;
++use App\Models\ShopLicense;
++use App\Models\User;
++use Illuminate\Support\Facades\DB;
++
++/**
++ * Adds paid days to a shop's licence. A shop has one licence row whose expiry is
++ * paid_date + duration_days, so new days are added to whatever time is left.
++ * Every change is recorded in admin_license_events.
++ */
++class ShopLicensing
++{
++    public static function extend(Shop $shop, int $days, User $by, string $action): ShopLicense
++    {
++        return DB::transaction(function () use ($shop, $days, $by, $action) {
++            $previous = ShopLicense::where('shop_id', $shop->id)->first();
++            $previousStatus = $previous?->isCurrentlyValid() ? 'active' : ($previous ? 'inactive' : 'none');
++            $previousExpiry = $previous?->expiresAt()?->toDateString();
++
++            $remaining = $previous && $previous->isCurrentlyValid() ? max(0, $previous->daysRemaining()) : 0;
++
++            $license = ShopLicense::updateOrCreate(
++                ['shop_id' => $shop->id],
++                [
++                    'paid_date' => now()->toDateString(),
++                    'duration_days' => $remaining + $days,
++                    'paid_status' => true,
++                ],
++            )->fresh();
++
++            AdminLicenseEvent::create([
++                'shop_id' => $shop->id,
++                'admin_user_id' => $by->id,
++                'action' => $action,
++                'days' => $days,
++                'previous_status' => $previousStatus,
++                'new_status' => 'active',
++                'previous_expires_at' => $previousExpiry,
++                'new_expires_at' => $license->expiresAt()->toDateString(),
++            ]);
++
++            return $license;
++        });
++    }
++}
+diff --git a/app/Services/ShopPrintSettings.php b/app/Services/ShopPrintSettings.php
+index f39854c..9adb0dd 100644
+--- a/app/Services/ShopPrintSettings.php
++++ b/app/Services/ShopPrintSettings.php
+@@ -26,6 +26,7 @@ public static function for(string $shopId): array
+         return Cache::remember(self::key($shopId), self::TTL_SECONDS, function () use ($shopId) {
+             return [
+                 'auto_print_receipts' => (bool) Shop::query()->whereKey($shopId)->value('auto_print_receipts'),
++                'tax_rate' => Shop::query()->whereKey($shopId)->value('tax_rate'),
+                 'kitchen_category_ids' => Category::query()
+                     ->where('shop_id', $shopId)
+                     ->where('is_kitchen', true)
+diff --git a/database/migrations/2026_12_29_090000_create_shop_devices_and_tax.php b/database/migrations/2026_12_29_090000_create_shop_devices_and_tax.php
+new file mode 100644
+index 0000000..f779af3
+--- /dev/null
++++ b/database/migrations/2026_12_29_090000_create_shop_devices_and_tax.php
+@@ -0,0 +1,43 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++
++return new class extends Migration
++{
++    public function up(): void
++    {
++        // Every device that has paired with a shop, registered on the server so
++        // management can see it and remove it. A removed device is blacklisted:
++        // it is refused on every later request, even after its local data is wiped.
++        Schema::create('shop_devices', function (Blueprint $table) {
++            $table->uuid('device_id')->primary();
++            $table->foreignUuid('shop_id')->constrained('shops')->cascadeOnDelete();
++            $table->string('name', 40)->nullable();
++            $table->string('user_name')->nullable();
++            $table->boolean('can_print')->default(false);
++            $table->boolean('is_kitchen')->default(false);
++            $table->boolean('is_bar')->default(false);
++            $table->timestamp('last_seen_at')->nullable();
++            $table->timestamp('last_sync_at')->nullable();
++            $table->timestamp('blacklisted_at')->nullable();
++            $table->foreignUuid('blacklisted_by')->nullable()->constrained('users')->nullOnDelete();
++            $table->timestamps();
++            $table->index(['shop_id', 'blacklisted_at']);
++        });
++
++        // Optional VAT or sales tax rate for the shop. Null means no tax is shown on slips.
++        Schema::table('shops', function (Blueprint $table) {
++            $table->decimal('tax_rate', 5, 2)->nullable()->after('auto_print_receipts');
++        });
++    }
++
++    public function down(): void
++    {
++        Schema::table('shops', function (Blueprint $table) {
++            $table->dropColumn('tax_rate');
++        });
++        Schema::dropIfExists('shop_devices');
++    }
++};
+diff --git a/database/migrations/2026_12_30_090000_create_license_exception_requests.php b/database/migrations/2026_12_30_090000_create_license_exception_requests.php
+new file mode 100644
+index 0000000..ac85938
+--- /dev/null
++++ b/database/migrations/2026_12_30_090000_create_license_exception_requests.php
+@@ -0,0 +1,32 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++
++return new class extends Migration
++{
++    public function up(): void
++    {
++        // The accountant asks the admin for extra days for a shop (a special
++        // exception). The admin approves or denies it.
++        Schema::create('license_exception_requests', function (Blueprint $table) {
++            $table->id();
++            $table->foreignUuid('shop_id')->constrained('shops')->cascadeOnDelete();
++            $table->foreignUuid('requested_by')->constrained('users')->cascadeOnDelete();
++            $table->unsignedInteger('days');
++            $table->text('reason');
++            $table->string('status')->default('pending'); // pending, approved, denied
++            $table->foreignUuid('decided_by')->nullable()->constrained('users')->nullOnDelete();
++            $table->timestamp('decided_at')->nullable();
++            $table->text('decision_note')->nullable();
++            $table->timestamps();
++            $table->index(['status', 'created_at']);
++        });
++    }
++
++    public function down(): void
++    {
++        Schema::dropIfExists('license_exception_requests');
++    }
++};
+diff --git a/dev_docs/shop_admin.md b/dev_docs/shop_admin.md
+new file mode 100644
+index 0000000..3bc41c7
+--- /dev/null
++++ b/dev_docs/shop_admin.md
+@@ -0,0 +1,28 @@
++# Shop administration: devices, removal, tax, exports
++
++Owners, shop managers and managers (the `management` gate, for their own shop) can:
++
++- **See every device** paired with the shop, online or not, with the last time it synced.
++  `GET /shops/{shop}/devices`. Shown in the Shop devices panel on the till.
++- **Remove a device.** `POST /shops/{shop}/devices/{device}/wipe`. The device is
++  blacklisted in `shop_devices`. From then on:
++  - its polls are refused with `403 device_blacklisted`, and the device clears its
++    shop data and stops (`removeFromShop` in `engine.js`);
++  - its sales uploads are refused by `RefuseBlacklistedDevice`, which reads the
++    `X-Device-Id` header that the till now sends with every sync request.
++- **Set a tax rate.** `PATCH /shops/{shop}/tax` with `tax_rate` (0 to 100, or null for
++  no tax). Prices are taken to include the tax. Slips show `Includes tax N%: $x`
++  when a rate is set, and show nothing extra when it is not.
++- **Download records.** `GET /shops/{shop}/exports/sales.csv?from=&to=` (sales and
++  tables, default last 30 days) and `GET /shops/{shop}/exports/stock.csv`. Owners see
++  these on the owner dashboard.
++
++Only the owner, shop managers and managers can reset a staff member's PIN, and nobody
++can reset their own. Management can also send a password reset by email.
++
++**Known limit.** A device's identity is its stored device id. If someone clears all
++browser data, the device gets a new id and is not blacklisted. The next step is for
++new devices to need a manager's approval before they can pair.
++
++**Warnings.** A kitchen or bar device the shop has used that is now off shows a banner
++to managers across the top of the till.
+diff --git a/resources/js/Components/Admin/ExceptionRequests.jsx b/resources/js/Components/Admin/ExceptionRequests.jsx
+new file mode 100644
+index 0000000..95ce09a
+--- /dev/null
++++ b/resources/js/Components/Admin/ExceptionRequests.jsx
+@@ -0,0 +1,56 @@
++import React, { useEffect, useState } from "react";
++import axios from "axios";
++import toast from "react-hot-toast";
++
++/** Accountants' requests for extra days for a shop. Approving adds the days. */
++export default function ExceptionRequests() {
++    const [rows, setRows] = useState([]);
++    const [notes, setNotes] = useState({});
++
++    const load = async () => {
++        try {
++            const { data } = await axios.get(route("admin.exception-requests.index"));
++            setRows(data.requests || []);
++        } catch {
++            toast.error("Could not load exception requests.");
++        }
++    };
++    useEffect(() => {
++        load();
++    }, []);
++
++    const decide = async (r, verb) => {
++        try {
++            await axios.post(route(`admin.exception-requests.${verb}`, r.id), { decision_note: notes[r.id] || null });
++            toast.success(verb === "approve" ? `${r.days} days added to ${r.shop}.` : "Request denied.");
++            load();
++        } catch (err) {
++            toast.error(err?.response?.data?.message || "Could not record that decision.");
++        }
++    };
++
++    return (
++        <section className="bg-white p-4 sm:p-6 rounded-xl shadow-sm border border-gray-200 space-y-3">
++            <h2 className="text-lg font-bold text-gray-900">Exception requests</h2>
++            {rows.length === 0 && <p className="text-sm text-gray-500">No requests waiting.</p>}
++            {rows.map((r) => (
++                <div key={r.id} className="rounded-lg bg-gray-50 p-3 space-y-2">
++                    <p className="text-sm font-semibold text-gray-900">
++                        {r.shop}: {r.days} days requested by {r.requested_by}
++                    </p>
++                    <p className="text-sm text-gray-700">{r.reason}</p>
++                    <input
++                        placeholder="Note (optional)"
++                        value={notes[r.id] || ""}
++                        onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })}
++                        className="w-full rounded-lg border border-gray-300 p-2 text-sm"
++                    />
++                    <div className="flex gap-2">
++                        <button onClick={() => decide(r, "approve")} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white">Approve</button>
++                        <button onClick={() => decide(r, "deny")} className="rounded-lg bg-gray-700 px-3 py-1.5 text-xs font-semibold text-white">Deny</button>
++                    </div>
++                </div>
++            ))}
++        </section>
++    );
++}
+diff --git a/resources/js/Components/Admin/SystemUsers.jsx b/resources/js/Components/Admin/SystemUsers.jsx
+new file mode 100644
+index 0000000..02934ec
+--- /dev/null
++++ b/resources/js/Components/Admin/SystemUsers.jsx
+@@ -0,0 +1,113 @@
++import React, { useEffect, useState } from "react";
++import axios from "axios";
++import toast from "react-hot-toast";
++
++const ROLE_LABELS = {
++    system_staff: "System staff",
++    system_technician: "Technician",
++    system_accountant: "Accountant",
++    system_admin: "System admin",
++};
++const ASSIGNABLE = ["system_staff", "system_technician", "system_accountant"];
++
++/**
++ * Create and remove system users. A new person gets a temporary password by
++ * email and must choose their own at first sign-in. Anyone can reset a forgotten
++ * password from the sign-in page.
++ */
++export default function SystemUsers() {
++    const [users, setUsers] = useState([]);
++    const [form, setForm] = useState({ name: "", email: "", role: "system_staff" });
++    const [saving, setSaving] = useState(false);
++
++    const load = async () => {
++        try {
++            const { data } = await axios.get(route("admin.users.index"));
++            setUsers(Array.isArray(data) ? data : []);
++        } catch {
++            toast.error("Could not load system users.");
++        }
++    };
++    useEffect(() => {
++        load();
++    }, []);
++
++    const create = async (e) => {
++        e.preventDefault();
++        setSaving(true);
++        try {
++            await axios.post(route("admin.users.store"), form);
++            toast.success(`${form.name} has been added. A temporary password has been emailed.`);
++            setForm({ name: "", email: "", role: "system_staff" });
++            load();
++        } catch (err) {
++            const first = err?.response?.data?.errors && Object.values(err.response.data.errors)[0];
++            toast.error(first?.[0] || err?.response?.data?.message || "Could not add that user.");
++        } finally {
++            setSaving(false);
++        }
++    };
++
++    const remove = async (u) => {
++        if (!window.confirm(`Remove ${u.name} (${u.email})? They will no longer be able to sign in.`)) return;
++        try {
++            await axios.delete(route("admin.users.destroy", u.id));
++            toast.success(`${u.name} has been removed.`);
++            load();
++        } catch (err) {
++            toast.error(err?.response?.data?.message || "Could not remove that user.");
++        }
++    };
++
++    const resetPassword = async (u) => {
++        try {
++            await axios.post(route("admin.users.send-password-reset", u.id));
++            toast.success(`A password reset email was sent to ${u.email}.`);
++        } catch (err) {
++            toast.error(err?.response?.data?.message || "Could not send the reset email.");
++        }
++    };
++
++    return (
++        <section className="bg-white p-4 sm:p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
++            <h2 className="text-lg font-bold text-gray-900">System users</h2>
++
++            <form onSubmit={create} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
++                <input required placeholder="Full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="rounded-lg border border-gray-300 p-2.5 text-sm" />
++                <input required type="email" placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="rounded-lg border border-gray-300 p-2.5 text-sm" />
++                <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="rounded-lg border border-gray-300 p-2.5 text-sm">
++                    {ASSIGNABLE.map((r) => (
++                        <option key={r} value={r}>{ROLE_LABELS[r]}</option>
++                    ))}
++                </select>
++                <button disabled={saving} className="rounded-lg bg-[#14352E] text-white py-2.5 text-sm font-semibold disabled:opacity-50">
++                    Add user
++                </button>
++            </form>
++
++            <ul className="divide-y divide-gray-100">
++                {users.map((u) => (
++                    <li key={u.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
++                        <div className="min-w-0">
++                            <p className="text-sm font-semibold text-gray-900 truncate">
++                                {u.name} {u.is_self && <span className="text-xs font-normal text-gray-500">(you)</span>}
++                            </p>
++                            <p className="text-xs text-gray-500 truncate">{u.email} · {ROLE_LABELS[u.role] || u.role}</p>
++                        </div>
++                        <div className="flex gap-2 shrink-0">
++                            <button onClick={() => resetPassword(u)} className="rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-800">
++                                Send password reset
++                            </button>
++                            {!u.is_self && !u.is_root && (
++                                <button onClick={() => remove(u)} className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white">
++                                    Remove
++                                </button>
++                            )}
++                        </div>
++                    </li>
++                ))}
++                {users.length === 0 && <li className="py-3 text-sm text-gray-500">No system users yet.</li>}
++            </ul>
++        </section>
++    );
++}
+diff --git a/resources/js/Components/Devices/BackgroundSync.jsx b/resources/js/Components/Devices/BackgroundSync.jsx
+index cdc7c68..4198edd 100644
+--- a/resources/js/Components/Devices/BackgroundSync.jsx
++++ b/resources/js/Components/Devices/BackgroundSync.jsx
+@@ -28,6 +28,7 @@ export default function BackgroundSync() {
+             onResult: (r) => {
+                 if (r.ran) {
+                     localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
++                    localStorage.setItem("terminal_last_sync", new Date().toISOString());
+                     window.dispatchEvent(
+                         new CustomEvent("terminal:background-synced", { detail: r.synced }),
+                     );
+diff --git a/resources/js/Components/Devices/DeviceStatusPill.jsx b/resources/js/Components/Devices/DeviceStatusPill.jsx
+index 342e32b..cf950ed 100644
+--- a/resources/js/Components/Devices/DeviceStatusPill.jsx
++++ b/resources/js/Components/Devices/DeviceStatusPill.jsx
+@@ -1,5 +1,6 @@
+ import React, { useState } from "react";
+ import { useDeviceSync } from "./DeviceSyncProvider";
++import ShopAdmin from "./ShopAdmin";
+ 
+ /**
+  * Small floating indicator for the shop's device network, with a panel to
+@@ -311,6 +312,13 @@ export default function DeviceStatusPill() {
+                         </div>
+                     )}
+ 
++                    <ShopAdmin
++                        shopId={sync.shopId}
++                        canManage={sync.canManageShop}
++                        shopSettings={sync.shopSettings}
++                        applyShopSettings={sync.applyShopSettings}
++                    />
++
+                     <div className="mt-4 grid grid-cols-2 gap-2">
+                         <button
+                             type="button"
+diff --git a/resources/js/Components/Devices/DeviceSyncProvider.jsx b/resources/js/Components/Devices/DeviceSyncProvider.jsx
+index a32b2e6..e4014d7 100644
+--- a/resources/js/Components/Devices/DeviceSyncProvider.jsx
++++ b/resources/js/Components/Devices/DeviceSyncProvider.jsx
+@@ -13,6 +13,9 @@ import toast from "react-hot-toast";
+ import { db } from "@/Utils/db";
+ import { getEngine } from "@/Sync/engine";
+ import { readCsrfHeaders } from "@/Sync/rtc";
++import { taxNote } from "@/Utils/receipt";
++import { missingStations } from "@/Utils/stations";
++import StationAlerts from "./StationAlerts";
+ import { RemotePrintHost } from "./RemotePrintHost";
+ import DeviceStatusPill from "./DeviceStatusPill";
+ import BackgroundSync from "./BackgroundSync";
+@@ -188,9 +191,13 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
+         (props) => ({
+             template: "bill",
+             title: props.title || "Bill",
+-            props: { shopName: shopName || "", ...props },
++            props: {
++                shopName: shopName || "",
++                taxNote: taxNote(props.totals?.total, snap.shopSettings.taxRate),
++                ...props,
++            },
+         }),
+-        [shopName],
++        [shopName, snap.shopSettings.taxRate],
+     );
+ 
+     // Returns true when the bill went to another device's printer, so the
+@@ -434,6 +441,20 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
+         [engine, shopId],
+     );
+ 
++    // Stations this shop has used that are off right now (managers see a warning).
++    const missing = useMemo(
++        () =>
++            canManageShop
++                ? missingStations({
++                      kitchens: snap.knownKitchens,
++                      bars: snap.knownBars,
++                      peers: snap.peers,
++                      selfId: snap.deviceId,
++                  })
++                : [],
++        [canManageShop, snap],
++    );
++
+     const value = useMemo(
+         () => ({
+             enabled: true,
+@@ -456,7 +477,9 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
+             getDiagnostics: engine.getDiagnostics,
+             routes: snap.routes,
+             printers,
++            shopId,
+             setDeviceName: engine.setName,
++            applyShopSettings: engine.applyShopSettings,
+             setCanPrint: engine.setCanPrint,
+             setKitchen: engine.setKitchen,
+             setBar: engine.setBar,
+@@ -495,6 +518,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
+             {children}
+             <RemotePrintHost ref={hostRef} />
+             <DeviceStatusPill />
++            <StationAlerts missing={missing} />
+             <BackgroundSync />
+         </DeviceSyncContext.Provider>
+     );
+diff --git a/resources/js/Components/Devices/ShopAdmin.jsx b/resources/js/Components/Devices/ShopAdmin.jsx
+new file mode 100644
+index 0000000..d9b76f3
+--- /dev/null
++++ b/resources/js/Components/Devices/ShopAdmin.jsx
+@@ -0,0 +1,172 @@
++import React, { useCallback, useEffect, useState } from "react";
++import toast from "react-hot-toast";
++import { readCsrfHeaders } from "@/Sync/rtc";
++
++const when = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "Never");
++
++/**
++ * Managers' shop administration, shown in the Shop devices panel:
++ *  - every device paired with the shop, online or not, with its last sync,
++ *    and a Remove button (the device is refused from then on)
++ *  - the shop's tax rate, if it has one (blank means no tax on slips)
++ */
++export default function ShopAdmin({ shopId, canManage, shopSettings, applyShopSettings }) {
++    const [devices, setDevices] = useState(null);
++    const [taxInput, setTaxInput] = useState(shopSettings?.taxRate ?? "");
++    const [saving, setSaving] = useState(false);
++
++    const load = useCallback(async () => {
++        if (!shopId) return;
++        try {
++            const res = await fetch(`/shops/${shopId}/devices`, {
++                credentials: "same-origin",
++                headers: { Accept: "application/json" },
++            });
++            if (!res.ok) throw new Error(`devices ${res.status}`);
++            setDevices((await res.json()).devices || []);
++        } catch {
++            setDevices([]);
++        }
++    }, [shopId]);
++
++    useEffect(() => {
++        if (!canManage) return undefined;
++        load();
++        const t = setInterval(load, 30000);
++        return () => clearInterval(t);
++    }, [canManage, load]);
++
++    if (!canManage || !shopId) return null;
++
++    const remove = async (d) => {
++        const label = d.name || "this device";
++        if (!window.confirm(`Remove ${label} from the shop? It will be signed out and its sales refused.`)) return;
++        const res = await fetch(`/shops/${shopId}/devices/${d.device_id}/wipe`, {
++            method: "POST",
++            credentials: "same-origin",
++            headers: {
++                "Content-Type": "application/json",
++                Accept: "application/json",
++                "X-Requested-With": "XMLHttpRequest",
++                ...readCsrfHeaders(),
++            },
++        });
++        if (res.ok) {
++            toast.success(`${label} has been removed.`);
++            load();
++        } else {
++            toast.error("Could not remove that device.");
++        }
++    };
++
++    const saveTax = async () => {
++        const value = taxInput === "" ? null : Number(taxInput);
++        if (value !== null && (!Number.isFinite(value) || value < 0 || value > 100)) {
++            toast.error("Enter a tax rate between 0 and 100, or leave it blank for no tax.");
++            return;
++        }
++        setSaving(true);
++        try {
++            const res = await fetch(`/shops/${shopId}/tax`, {
++                method: "PATCH",
++                credentials: "same-origin",
++                headers: {
++                    "Content-Type": "application/json",
++                    Accept: "application/json",
++                    "X-Requested-With": "XMLHttpRequest",
++                    ...readCsrfHeaders(),
++                },
++                body: JSON.stringify({ tax_rate: value }),
++            });
++            if (!res.ok) throw new Error("save");
++            applyShopSettings?.({ tax_rate: value });
++            toast.success(value === null ? "Tax removed. Slips show no tax." : `Tax set to ${value}%.`);
++        } catch {
++            toast.error("Could not save the tax rate.");
++        } finally {
++            setSaving(false);
++        }
++    };
++
++    return (
++        <div className="mt-4 space-y-4 border-t border-stone-100 pt-3">
++            <div>
++                <p className="mb-2 text-xs font-medium uppercase tracking-wide text-stone-500">Devices in this shop</p>
++                {devices === null ? (
++                    <p className="text-sm text-stone-500">Loading…</p>
++                ) : devices.length === 0 ? (
++                    <p className="text-sm text-stone-500">No devices have connected yet.</p>
++                ) : (
++                    <ul className="space-y-1.5">
++                        {devices.map((d) => (
++                            <li key={d.device_id} className="rounded-lg bg-stone-50 px-3 py-2 text-sm">
++                                <div className="flex items-center justify-between gap-2">
++                                    <span className="truncate font-medium text-stone-800">{d.name || "Device"}</span>
++                                    <span className="flex shrink-0 items-center gap-1.5">
++                                        <span
++                                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
++                                                d.removed
++                                                    ? "bg-red-100 text-red-800"
++                                                    : d.online
++                                                      ? "bg-emerald-100 text-emerald-800"
++                                                      : "bg-stone-200 text-stone-700"
++                                            }`}
++                                        >
++                                            {d.removed ? "Removed" : d.online ? "Online" : "Offline"}
++                                        </span>
++                                        {!d.removed && (
++                                            <button
++                                                type="button"
++                                                onClick={() => remove(d)}
++                                                className="rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-semibold text-white"
++                                            >
++                                                Remove
++                                            </button>
++                                        )}
++                                    </span>
++                                </div>
++                                <p className="mt-0.5 text-xs text-stone-500">
++                                    {d.user_name ? `${d.user_name} · ` : ""}Last synced {when(d.last_sync_at)}
++                                </p>
++                            </li>
++                        ))}
++                    </ul>
++                )}
++                <p className="mt-2 text-xs text-stone-500">
++                    A removed device is refused the next time it talks to the server, and clears its shop data.
++                </p>
++            </div>
++
++            <div>
++                <label htmlFor="shop-tax" className="mb-1 block text-xs font-medium uppercase tracking-wide text-stone-500">
++                    Tax rate (%)
++                </label>
++                <div className="flex gap-2">
++                    <input
++                        id="shop-tax"
++                        type="number"
++                        min="0"
++                        max="100"
++                        step="0.01"
++                        inputMode="decimal"
++                        value={taxInput}
++                        placeholder="No tax"
++                        onChange={(e) => setTaxInput(e.target.value)}
++                        className="min-w-0 flex-1 rounded-lg border border-stone-300 p-2.5 text-sm"
++                    />
++                    <button
++                        type="button"
++                        onClick={saveTax}
++                        disabled={saving}
++                        className="shrink-0 rounded-lg bg-[#14352E] px-4 text-sm font-semibold text-white disabled:opacity-50"
++                    >
++                        Save
++                    </button>
++                </div>
++                <p className="mt-1 text-xs text-stone-500">
++                    Leave blank if tax does not apply. Prices are taken to include this tax, and slips show the amount.
++                </p>
++            </div>
++        </div>
++    );
++}
+diff --git a/resources/js/Components/Devices/StationAlerts.jsx b/resources/js/Components/Devices/StationAlerts.jsx
+new file mode 100644
+index 0000000..8218209
+--- /dev/null
++++ b/resources/js/Components/Devices/StationAlerts.jsx
+@@ -0,0 +1,23 @@
++/**
++ * A warning across the top of the till for managers: a kitchen or bar device the
++ * shop uses is off, so its tickets will not print until it is back.
++ */
++export default function StationAlerts({ missing = [] }) {
++    if (!missing.length) return null;
++    return (
++        <div
++            role="alert"
++            className="pointer-events-none fixed inset-x-3 top-16 z-30 space-y-2 print:hidden"
++        >
++            {missing.map((m) => (
++                <div
++                    key={`${m.kind}-${m.id}`}
++                    className="rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 shadow-lg"
++                >
++                    {m.name} ({m.kind.toLowerCase()}) is offline. {m.kind} tickets will not
++                    print until it is back.
++                </div>
++            ))}
++        </div>
++    );
++}
+diff --git a/resources/js/Components/Sales/BillTemplate.jsx b/resources/js/Components/Sales/BillTemplate.jsx
+index 9212f05..57bcd38 100644
+--- a/resources/js/Components/Sales/BillTemplate.jsx
++++ b/resources/js/Components/Sales/BillTemplate.jsx
+@@ -10,6 +10,7 @@ export const BillTemplate = ({
+     customer, // Optional prop
+     items,
+     totals,
++    taxNote,
+ }) => (
+     <div className="receipt-print p-8 max-w-sm mx-auto bg-white text-black font-mono text-sm border border-black">
+         <SlipHeader shopName={shopName} />
+@@ -46,6 +47,7 @@ export const BillTemplate = ({
+             ))}
+         </div>
+ 
++        {taxNote && <p className="text-center text-xs mt-2">{taxNote}</p>}
+         <SlipFooter />
+     </div>
+ );
+diff --git a/resources/js/Components/Sales/TerminalPointOfSale.jsx b/resources/js/Components/Sales/TerminalPointOfSale.jsx
+index d0ad12d..4997040 100644
+--- a/resources/js/Components/Sales/TerminalPointOfSale.jsx
++++ b/resources/js/Components/Sales/TerminalPointOfSale.jsx
+@@ -19,6 +19,7 @@ import toast from "react-hot-toast";
+ import { BillTemplate } from "./BillTemplate";
+ import { useDeviceSync } from "@/Components/Devices/DeviceSyncProvider";
+ import { withSyncLock } from "@/Utils/syncLock";
++import { taxNote } from "@/Utils/receipt";
+ import { useReactToPrint } from "react-to-print";
+ 
+ export default function TerminalPointOfSale() {
+@@ -91,7 +92,7 @@ export default function TerminalPointOfSale() {
+         0,
+     );
+ 
+-    const { printBill, isKitchenCategory, isBarCategory, shopName } = useDeviceSync();
++    const { printBill, isKitchenCategory, isBarCategory, shopName, shopSettings } = useDeviceSync();
+     const printBillRemote = () =>
+         printBill({
+             title: activeTable ? "Table Bill" : "Receipt",
+@@ -170,6 +171,7 @@ export default function TerminalPointOfSale() {
+                 await syncInventoryLocal();
+             });
+ 
++            localStorage.setItem("terminal_last_sync", new Date().toISOString());
+             toast.success("Sync complete!");
+         } catch (err) {
+             console.error("Sync failed:", err);
+@@ -436,6 +438,7 @@ export default function TerminalPointOfSale() {
+                     <div ref={printRef}>
+                         {printTarget && (
+                             <BillTemplate
++                                taxNote={taxNote(cartTotal, shopSettings?.taxRate)}
+                                 shopName={shopName}
+                                 title={
+                                     printTarget.type === "table"
+diff --git a/resources/js/Components/Shared/ReceiptTemplate.jsx b/resources/js/Components/Shared/ReceiptTemplate.jsx
+index 7d5832a..cd44777 100644
+--- a/resources/js/Components/Shared/ReceiptTemplate.jsx
++++ b/resources/js/Components/Shared/ReceiptTemplate.jsx
+@@ -10,6 +10,7 @@ export const ReceiptTemplate = ({
+     items,
+     totals,
+     deferredTables = [],
++    taxNote,
+ }) => (
+     <div className="receipt-print p-8 max-w-sm mx-auto bg-white text-black font-mono text-sm border border-black">
+         <SlipHeader shopName={shopName} />
+@@ -52,6 +53,7 @@ export const ReceiptTemplate = ({
+             </>
+         )}
+ 
++        {taxNote && <p className="text-center text-xs mt-2">{taxNote}</p>}
+         <SlipFooter />
+     </div>
+ );
+diff --git a/resources/js/Components/Shop/ShopExports.jsx b/resources/js/Components/Shop/ShopExports.jsx
+new file mode 100644
+index 0000000..f376395
+--- /dev/null
++++ b/resources/js/Components/Shop/ShopExports.jsx
+@@ -0,0 +1,53 @@
++import React, { useState } from "react";
++
++/**
++ * Download the shop's sales or stock as a spreadsheet (CSV), so a shop can always
++ * take its records with it. Owners see the shops they own.
++ */
++export default function ShopExports({ shops = [] }) {
++    const [shopId, setShopId] = useState(shops[0]?.id ?? "");
++    const today = new Date().toISOString().slice(0, 10);
++    const monthAgo = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
++    const [from, setFrom] = useState(monthAgo);
++    const [to, setTo] = useState(today);
++
++    if (!shops.length) return null;
++
++    const q = `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
++    const base = `/shops/${shopId}/exports`;
++
++    return (
++        <div className="bg-white p-4 sm:p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
++            <div>
++                <h2 className="text-lg font-bold text-gray-900">Download your records</h2>
++                <p className="text-sm text-gray-500">Spreadsheets you can open in Excel or Google Sheets.</p>
++            </div>
++            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
++                <label className="text-sm text-gray-700">
++                    Shop
++                    <select value={shopId} onChange={(e) => setShopId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 p-2.5">
++                        {shops.map((s) => (
++                            <option key={s.id} value={s.id}>{s.name}</option>
++                        ))}
++                    </select>
++                </label>
++                <label className="text-sm text-gray-700">
++                    From
++                    <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 p-2.5" />
++                </label>
++                <label className="text-sm text-gray-700">
++                    To
++                    <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 p-2.5" />
++                </label>
++            </div>
++            <div className="flex flex-col sm:flex-row gap-2">
++                <a href={`${base}/sales.csv${q}`} className="flex-1 text-center rounded-lg bg-[#14352E] text-white py-2.5 font-semibold text-sm">
++                    Sales and tables (CSV)
++                </a>
++                <a href={`${base}/stock.csv`} className="flex-1 text-center rounded-lg bg-gray-800 text-white py-2.5 font-semibold text-sm">
++                    Stock (CSV)
++                </a>
++            </div>
++        </div>
++    );
++}
+diff --git a/resources/js/Pages/Dashboard.jsx b/resources/js/Pages/Dashboard.jsx
+index 140565a..af7a4e4 100644
+--- a/resources/js/Pages/Dashboard.jsx
++++ b/resources/js/Pages/Dashboard.jsx
+@@ -4,6 +4,7 @@ import StaffLayout from "@/Layouts/StaffLayout";
+ import { Head } from "@inertiajs/react";
+ import { syncPortfolioToDexie } from "@/Utils/db";
+ import AdminDashboard from "./Dashboards/Admin";
++import AccountantDashboard from "./Dashboards/Accountant";
+ import OwnerDashboard from "./Dashboards/Owner";
+ import ShopManagerDashboard from "./Dashboards/ShopManager";
+ import ManagerDashboard from "./Dashboards/Manger";
+@@ -13,7 +14,7 @@ import { syncUserToDexie } from "@/Utils/db";
+ // Roles whose dashboard is a till screen inside the staff shell.
+ const STAFF_SHELL_ROLES = ["shop_manager", "manager", "cashier", "bartender", "waiter"];
+ 
+-export default function Dashboard({ auth, shopId, shopType, shops, shift }) {
++export default function Dashboard({ auth, shopId, shopType, shops, shift, shop }) {
+     const [hasAttemptedFetch, setHasAttemptedFetch] = React.useState(false);
+ 
+     useEffect(() => {
+@@ -48,6 +49,13 @@ export default function Dashboard({ auth, shopId, shopType, shops, shift }) {
+             }
+         };
+ 
++        // --- SHOP NAME: staff never receive the owner portfolio, so this device
++        // learns its own shop's name here (slips print it at the top) ---
++        if (shop?.id) {
++            syncPortfolioToDexie([shop]);
++            localStorage.setItem("terminal_shop_name", shop.name || "");
++        }
++
+         // --- SHOP SYNC LOGIC ---
+         // If props have data, sync it. If empty, attempt one manual fetch.
+         if (shops && shops.length > 0) {
+@@ -92,8 +100,9 @@ export default function Dashboard({ auth, shopId, shopType, shops, shift }) {
+             case "admin":
+             case "system_staff":
+             case "system_technician":
+-            case "system_accountant":
+                 return <AdminDashboard auth={auth} />;
++            case "system_accountant":
++                return <AccountantDashboard auth={auth} />;
+             case "owner":
+                 return <OwnerDashboard auth={auth} shops={shops || []} />;
+             case "shop_manager":
+diff --git a/resources/js/Pages/Dashboards/Accountant.jsx b/resources/js/Pages/Dashboards/Accountant.jsx
+new file mode 100644
+index 0000000..6414157
+--- /dev/null
++++ b/resources/js/Pages/Dashboards/Accountant.jsx
+@@ -0,0 +1,153 @@
++import React, { useEffect, useState } from "react";
++import { Head } from "@inertiajs/react";
++import axios from "axios";
++import toast from "react-hot-toast";
++
++const BADGE = {
++    active: "bg-emerald-100 text-emerald-800",
++    expired: "bg-red-100 text-red-800",
++    none: "bg-gray-200 text-gray-700",
++};
++const LABEL = { active: "Paid up", expired: "Overdue", none: "Not set up" };
++
++/**
++ * Shop accounts for system accountants: who has paid, who is overdue, and what to
++ * do about it. Payments are recorded by hand until a payment method is connected.
++ */
++export default function Accountant({ auth }) {
++    const [data, setData] = useState({ shops: [], my_requests: [] });
++    const [loading, setLoading] = useState(true);
++    const [form, setForm] = useState({}); // shopId -> { days, reason, mode }
++
++    const load = async () => {
++        try {
++            const { data: d } = await axios.get(route("accountant.index"));
++            setData(d);
++        } catch {
++            toast.error("Could not load shop accounts.");
++        } finally {
++            setLoading(false);
++        }
++    };
++    useEffect(() => {
++        load();
++    }, []);
++
++    const set = (id, patch) => setForm((f) => ({ ...f, [id]: { ...(f[id] || {}), ...patch } }));
++
++    const warn = async (shop) => {
++        try {
++            const { data: d } = await axios.post(route("accountant.shops.warn", shop.id), {});
++            toast.success(`Reminder sent to ${d.sent_to} owner(s) of ${shop.name}.`);
++        } catch (err) {
++            toast.error(err?.response?.data?.message || "Could not send the reminder.");
++        }
++    };
++
++    const recordPayment = async (shop) => {
++        const days = Number(form[shop.id]?.days || 30);
++        try {
++            const { data: d } = await axios.post(route("accountant.shops.payments", shop.id), { days });
++            toast.success(`${shop.name} is paid up until ${d.expires_at}.`);
++            load();
++        } catch (err) {
++            toast.error(err?.response?.data?.errors?.days?.[0] || "Could not record that payment.");
++        }
++    };
++
++    const requestException = async (shop) => {
++        const f = form[shop.id] || {};
++        try {
++            await axios.post(route("accountant.shops.exceptions", shop.id), {
++                days: Number(f.days || 30),
++                reason: f.reason || "",
++            });
++            toast.success("Request sent to the system admin.");
++            set(shop.id, { reason: "", mode: null });
++            load();
++        } catch (err) {
++            toast.error(err?.response?.data?.errors?.reason?.[0] || "Could not send the request.");
++        }
++    };
++
++    return (
++        <div className="min-h-screen bg-gray-100">
++            <Head title="Accountant" />
++            <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
++                <div>
++                    <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Shop accounts</h1>
++                    <p className="text-sm text-gray-500">Welcome, {auth.user.name}. Payments are recorded here by hand until online payments are connected.</p>
++                </div>
++
++                <div className="bg-white rounded-xl shadow-sm border border-gray-200 divide-y divide-gray-100">
++                    {loading && <p className="p-4 text-sm text-gray-500">Loading…</p>}
++                    {!loading && data.shops.length === 0 && <p className="p-4 text-sm text-gray-500">No shops yet.</p>}
++                    {data.shops.map((shop) => {
++                        const f = form[shop.id] || {};
++                        return (
++                            <div key={shop.id} className="p-4 space-y-3">
++                                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
++                                    <div className="min-w-0">
++                                        <p className="font-semibold text-gray-900 truncate">{shop.name}</p>
++                                        <p className="text-xs text-gray-500 truncate">
++                                            {shop.owners.join(", ") || "No owner email"}
++                                            {shop.expires_at ? ` · paid until ${shop.expires_at}` : ""}
++                                            {shop.days_remaining !== null ? ` (${shop.days_remaining} days left)` : ""}
++                                        </p>
++                                    </div>
++                                    <span className={`self-start rounded-full px-2.5 py-0.5 text-xs font-semibold ${BADGE[shop.status]}`}>
++                                        {LABEL[shop.status]}
++                                    </span>
++                                </div>
++
++                                <div className="flex flex-wrap gap-2">
++                                    <button onClick={() => warn(shop)} className="rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950">
++                                        Send payment reminder
++                                    </button>
++                                    <button onClick={() => set(shop.id, { mode: f.mode === "payment" ? null : "payment" })} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white">
++                                        Record payment
++                                    </button>
++                                    <button onClick={() => set(shop.id, { mode: f.mode === "exception" ? null : "exception" })} disabled={shop.pending_request} className="rounded-lg bg-gray-800 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
++                                        {shop.pending_request ? "Exception pending" : "Request exception"}
++                                    </button>
++                                </div>
++
++                                {f.mode === "payment" && (
++                                    <div className="flex gap-2 items-center">
++                                        <input type="number" min="1" max="3650" value={f.days ?? 30} onChange={(e) => set(shop.id, { days: e.target.value })} className="w-28 rounded-lg border border-gray-300 p-2 text-sm" />
++                                        <span className="text-sm text-gray-600">days paid</span>
++                                        <button onClick={() => recordPayment(shop)} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white">Save payment</button>
++                                    </div>
++                                )}
++
++                                {f.mode === "exception" && (
++                                    <div className="space-y-2">
++                                        <div className="flex gap-2 items-center">
++                                            <input type="number" min="1" max="365" value={f.days ?? 30} onChange={(e) => set(shop.id, { days: e.target.value })} className="w-28 rounded-lg border border-gray-300 p-2 text-sm" />
++                                            <span className="text-sm text-gray-600">extra days</span>
++                                        </div>
++                                        <textarea value={f.reason || ""} onChange={(e) => set(shop.id, { reason: e.target.value })} placeholder="Why does this shop need an exception?" rows={2} className="w-full rounded-lg border border-gray-300 p-2 text-sm" />
++                                        <button onClick={() => requestException(shop)} className="rounded-lg bg-gray-800 px-3 py-2 text-xs font-semibold text-white">Send to admin</button>
++                                    </div>
++                                )}
++                            </div>
++                        );
++                    })}
++                </div>
++
++                <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
++                    <h2 className="font-semibold text-gray-900 mb-2">Your requests</h2>
++                    {data.my_requests.length === 0 && <p className="text-sm text-gray-500">You have not sent any requests.</p>}
++                    <ul className="divide-y divide-gray-100">
++                        {data.my_requests.map((r) => (
++                            <li key={r.id} className="py-2 text-sm">
++                                <span className="font-medium">{r.shop}</span>: {r.days} days, <span className="capitalize">{r.status}</span>
++                                {r.decision_note ? ` (${r.decision_note})` : ""}
++                            </li>
++                        ))}
++                    </ul>
++                </div>
++            </div>
++        </div>
++    );
++}
+diff --git a/resources/js/Pages/Dashboards/Admin.jsx b/resources/js/Pages/Dashboards/Admin.jsx
+index ff6dd6d..0f57a91 100644
+--- a/resources/js/Pages/Dashboards/Admin.jsx
++++ b/resources/js/Pages/Dashboards/Admin.jsx
+@@ -1,4 +1,6 @@
+ import React, { useCallback, useEffect, useMemo, useState } from "react";
++import SystemUsers from "@/Components/Admin/SystemUsers";
++import ExceptionRequests from "@/Components/Admin/ExceptionRequests";
+ import axios from "axios";
+ import toast from "react-hot-toast";
+ import {
+@@ -591,6 +593,10 @@ export default function Admin({ auth }) {
+                     onSaved={() => fetchShops(page)}
+                 />
+             )}
++            <div className="space-y-6 mt-6">
++                <ExceptionRequests />
++                <SystemUsers />
++            </div>
+         </div>
+     );
+-}
+\ No newline at end of file
++}
+diff --git a/resources/js/Pages/Dashboards/Owner.jsx b/resources/js/Pages/Dashboards/Owner.jsx
+index 4cfd2c6..b82744c 100644
+--- a/resources/js/Pages/Dashboards/Owner.jsx
++++ b/resources/js/Pages/Dashboards/Owner.jsx
+@@ -3,6 +3,7 @@ import { Head, usePage } from "@inertiajs/react";
+ 
+ import ShopList from "@/Components/Shop/ShopList";
+ import CreateShopForm from "@/Components/Shop/CreateShopForm";
++import ShopExports from "@/Components/Shop/ShopExports";
+ 
+ export default function Owner() {
+     const { props } = usePage();
+@@ -56,6 +57,8 @@ export default function Owner() {
+ 
+                 {/* Shops + staff management */}
+                 <ShopList shops={shops || []} authRole={auth.user.role} />
++
++                <ShopExports shops={shops || []} />
+             </div>
+         </div>
+     );
+diff --git a/resources/js/Sync/engine.js b/resources/js/Sync/engine.js
+index 036438d..d71f1a4 100644
+--- a/resources/js/Sync/engine.js
++++ b/resources/js/Sync/engine.js
+@@ -27,6 +27,13 @@ const KEYS = {
+ };
+ 
+ export const browserStorage = {
++    remove: (k) => {
++        try {
++            globalThis.localStorage.removeItem(k);
++        } catch {
++            /* private mode */
++        }
++    },
+     get: (k) => {
+         try {
+             return globalThis.localStorage.getItem(k);
+@@ -45,6 +52,23 @@ export const browserStorage = {
+ 
+ const uuid = () => globalThis.crypto.randomUUID();
+ 
++// Everything about the shop that is kept on this device. The device id is not
++// in this list on purpose: keeping it is what keeps a removed device refused.
++const SHOP_KEYS = [
++    "terminal_shop_id",
++    "terminal_shop_type",
++    "terminal_shift_id",
++    "terminal_shop_name",
++    "terminal_shop_settings",
++    "terminal_known_kitchens",
++    "terminal_known_bars",
++    "terminal_route_bill",
++    "terminal_is_kitchen",
++    "terminal_is_bar",
++    "terminal_last_sync",
++    "terminal_last_background_sync",
++];
++
+ export function createEngine({
+     shopId,
+     db,
+@@ -104,6 +128,7 @@ export function createEngine({
+     const savedSettings = readJson(KEYS.shopSettings, {});
+     let shopSettings = {
+         autoPrintReceipts: !!savedSettings.autoPrintReceipts,
++        taxRate: savedSettings.taxRate ?? null,
+         kitchenCategoryIds: Array.isArray(savedSettings.kitchenCategoryIds)
+             ? savedSettings.kitchenCategoryIds
+             : null,
+@@ -186,6 +211,7 @@ export function createEngine({
+         bus,
+         deviceId,
+         getSelfInfo: () => self,
++        onRemoved: () => engine.removeFromShop(),
+         // a function lets the caller build the client once the id is known
+         signaling: typeof signaling === "function" ? signaling(deviceId) : signaling,
+         RTCPeerConnectionImpl,
+@@ -258,6 +284,12 @@ export function createEngine({
+             barCategoryIds: Array.isArray(raw.bar_category_ids)
+                 ? raw.bar_category_ids.map(String)
+                 : shopSettings.barCategoryIds,
++            taxRate:
++                raw.tax_rate === undefined
++                    ? shopSettings.taxRate
++                    : raw.tax_rate === null
++                      ? null
++                      : Number(raw.tax_rate),
+         };
+         if (JSON.stringify(next) === JSON.stringify(shopSettings)) return;
+         shopSettings = next;
+@@ -342,6 +374,19 @@ export function createEngine({
+         /** Apply settings in the server's shape, e.g. after a manager changes one. */
+         applyShopSettings,
+ 
++        /**
++         * Management removed this device. Stop, clear this shop's data from the
++         * device, and reload. The device keeps its own id, so it stays refused.
++         */
++        removeFromShop() {
++            engine.stop();
++            SHOP_KEYS.forEach((k) => storage.remove?.(k));
++            Promise.resolve()
++                .then(() => db.delete?.())
++                .catch(() => {})
++                .finally(() => globalThis.location?.reload?.());
++        },
++
+         /** The component that actually renders and prints on this device. */
+         setPrintHost(host) {
+             printHost = host;
+diff --git a/resources/js/Sync/rtc.js b/resources/js/Sync/rtc.js
+index 8dcc7e4..907753a 100644
+--- a/resources/js/Sync/rtc.js
++++ b/resources/js/Sync/rtc.js
+@@ -88,6 +88,7 @@ export function createRTCMesh({
+     onStatus = () => {},
+     onAuthLost = () => {}, // the server says this session is no longer allowed
+     onShopSettings = () => {}, // print settings the server returns with every poll
++    onRemoved = () => {}, // management removed this device from the shop
+     now = () => Date.now(),
+ }) {
+     const conns = new Map(); // peerId -> conn
+@@ -519,6 +520,7 @@ export function createRTCMesh({
+                 can_print: !!self.canPrint,
+                 is_kitchen: !!self.isKitchen,
+                 is_bar: !!self.isBar,
++                last_sync_at: globalThis.localStorage?.getItem?.("terminal_last_sync") || null,
+             });
+             if (signalingUp !== true) {
+                 note("server reachable", {}, "info");
+@@ -559,6 +561,15 @@ export function createRTCMesh({
+             for (const id of known.keys()) maybeConnect(id);
+             for (const m of res.messages || []) await handleSignal(m);
+         } catch (err) {
++            if (err?.body?.error === "device_blacklisted") {
++                // Removed by management: stop for good and clear this shop's data.
++                note("device removed from shop", {}, "warn");
++                stopped = true;
++                clearTimeout(pollTimer);
++                clearInterval(pingTimer);
++                onRemoved(err);
++                return;
++            }
+             if ([401, 403, 419].includes(err?.status)) {
+                 // Logged out or not allowed any more. Stop quietly instead of
+                 // hammering the server every two seconds, but say why.
+@@ -679,6 +690,7 @@ export function createHttpSignaling({
+         if (!res.ok) {
+             const err = new Error(`signaling ${res.status}`);
+             err.status = res.status;
++            err.body = await res.json().catch(() => ({}));
+             throw err;
+         }
+         return res.json().catch(() => ({}));
+diff --git a/resources/js/Utils/SyncUtils.js b/resources/js/Utils/SyncUtils.js
+index 95168df..1bcb6a6 100644
+--- a/resources/js/Utils/SyncUtils.js
++++ b/resources/js/Utils/SyncUtils.js
+@@ -3,6 +3,8 @@
+ export const handleSyncError = async (response) => {
+     const data = await response.json().catch(() => ({}));
+ 
++    if (data.error === "device_blacklisted") return data.message;
++
+     switch (response.status) {
+         case 403:
+             return "Shift out of sync. Please re-login.";
+diff --git a/resources/js/Utils/db.js b/resources/js/Utils/db.js
+index 4ced9f4..786a553 100644
+--- a/resources/js/Utils/db.js
++++ b/resources/js/Utils/db.js
+@@ -519,6 +519,7 @@ export const syncOrdersToServer = async () => {
+         method: "POST",
+         headers: {
+             "Content-Type": "application/json",
++            "X-Device-Id": localStorage.getItem("terminal_device_id") || "",
+             "X-CSRF-TOKEN": getCsrfToken(),
+         },
+         body: JSON.stringify({
+@@ -557,6 +558,7 @@ export const syncTablesToServer = async () => {
+         method: "POST",
+         headers: {
+             "Content-Type": "application/json",
++            "X-Device-Id": localStorage.getItem("terminal_device_id") || "",
+             "X-CSRF-TOKEN": getCsrfToken(),
+         },
+         body: JSON.stringify({
+@@ -606,6 +608,7 @@ export const syncInventoryLocal = async () => {
+             method: "GET",
+             headers: {
+                 "Content-Type": "application/json",
++                "X-Device-Id": localStorage.getItem("terminal_device_id") || "",
+                 "X-CSRF-TOKEN":
+                     document.querySelector('meta[name="csrf-token"]')
+                         ?.content || "",
+@@ -707,6 +710,7 @@ export const syncStockCountsToServer = async () => {
+             method: "POST",
+             headers: {
+                 "Content-Type": "application/json",
++                "X-Device-Id": localStorage.getItem("terminal_device_id") || "",
+                 "X-CSRF-TOKEN": getCsrfToken(),
+             },
+             // Payload structure matches backend validation
+diff --git a/resources/js/Utils/receipt.js b/resources/js/Utils/receipt.js
+index b4270fd..af732a2 100644
+--- a/resources/js/Utils/receipt.js
++++ b/resources/js/Utils/receipt.js
+@@ -15,3 +15,16 @@ export const paymentTotals = (total, payment) => {
+     }
+     return totals;
+ };
++
++/**
++ * The tax line for a slip. Prices are taken to include tax, so the tax is the
++ * part of the total that tax at this rate would be. Returns null when no tax
++ * rate is set, so slips show no tax line.
++ */
++export const taxNote = (total, rate) => {
++    const r = Number(rate);
++    const t = Number(total);
++    if (!Number.isFinite(r) || r <= 0 || !Number.isFinite(t)) return null;
++    const tax = (t * r) / (100 + r);
++    return `Includes tax ${r}%: $${tax.toFixed(2)}`;
++};
+diff --git a/resources/js/Utils/stations.js b/resources/js/Utils/stations.js
+new file mode 100644
+index 0000000..c3c9a2d
+--- /dev/null
++++ b/resources/js/Utils/stations.js
+@@ -0,0 +1,10 @@
++// Kitchen and bar devices that the shop has used but that are not connected now.
++// Shown to managers as a warning, so a ticket is not sent to a printer that is off.
++export const missingStations = ({ kitchens = [], bars = [], peers = [], selfId = null }) => {
++    const online = new Set([selfId, ...peers.map((p) => p.id)]);
++    const kind = (list, label) =>
++        list
++            .filter((s) => s && !online.has(s.id))
++            .map((s) => ({ id: s.id, name: s.name || "Device", kind: label }));
++    return [...kind(kitchens, "Kitchen"), ...kind(bars, "Bar")];
++};
+diff --git a/routes/accountant.php b/routes/accountant.php
+new file mode 100644
+index 0000000..acb6c68
+--- /dev/null
++++ b/routes/accountant.php
+@@ -0,0 +1,12 @@
++<?php
++
++use App\Http\Controllers\Accountant\AccountantController;
++use Illuminate\Support\Facades\Route;
++
++// Accountant's shop accounts (system accountants and the system admin).
++Route::prefix('accountant')->name('accountant.')->group(function () {
++    Route::get('/', [AccountantController::class, 'index'])->name('index');
++    Route::post('/shops/{shop}/warn', [AccountantController::class, 'warn'])->name('shops.warn');
++    Route::post('/shops/{shop}/payments', [AccountantController::class, 'recordPayment'])->name('shops.payments');
++    Route::post('/shops/{shop}/exceptions', [AccountantController::class, 'requestException'])->name('shops.exceptions');
++});
+diff --git a/routes/admin.php b/routes/admin.php
+index 496d83a..cf5fff2 100644
+--- a/routes/admin.php
++++ b/routes/admin.php
+@@ -2,6 +2,7 @@
+ 
+ use App\Http\Controllers\Admin\AdminShopController;
+ use App\Http\Controllers\Admin\AdminUserController;
++use App\Http\Controllers\Admin\ExceptionRequestController;
+ use Illuminate\Support\Facades\Route;
+ 
+ /*
+@@ -43,4 +44,9 @@
+         Route::delete('/users/{user}', [AdminUserController::class, 'destroy'])->name('users.destroy');
+         Route::post('/users/{user}/send-password-reset', [AdminUserController::class, 'sendPasswordReset'])
+             ->name('users.send-password-reset');
++
++        // Exception requests from accountants
++        Route::get('/exception-requests', [ExceptionRequestController::class, 'index'])->name('exception-requests.index');
++        Route::post('/exception-requests/{exception}/approve', [ExceptionRequestController::class, 'approve'])->name('exception-requests.approve');
++        Route::post('/exception-requests/{exception}/deny', [ExceptionRequestController::class, 'deny'])->name('exception-requests.deny');
+     });
+diff --git a/routes/sales_pwa.php b/routes/sales_pwa.php
+index 8b41c6d..f454f05 100644
+--- a/routes/sales_pwa.php
++++ b/routes/sales_pwa.php
+@@ -12,9 +12,11 @@
+ 
+     // Idempotent order synchronization endpoint
+     Route::post('/sync-orders', [SyncOrdersController::class, 'syncOrders'])
++        ->middleware(\App\Http\Middleware\RefuseBlacklistedDevice::class)
+         ->name('sync.orders');
+ 
+     // Idempotent table synchronization endpoint
+     Route::post('/sync-tables', [SyncOrdersController::class, 'syncTables'])
++        ->middleware(\App\Http\Middleware\RefuseBlacklistedDevice::class)
+         ->name('sync.tables');
+ });
+diff --git a/routes/shop_admin.php b/routes/shop_admin.php
+new file mode 100644
+index 0000000..33d0c30
+--- /dev/null
++++ b/routes/shop_admin.php
+@@ -0,0 +1,17 @@
++<?php
++
++use App\Http\Controllers\Devices\ShopDeviceController;
++use App\Http\Controllers\Sales\ShopExportController;
++use App\Http\Controllers\ShopController;
++use Illuminate\Support\Facades\Route;
++
++// Shop administration for owners, shop managers and managers: devices (see and
++// remove), the shop's tax rate, and spreadsheet exports. Each controller checks
++// the "management" gate for the shop.
++Route::prefix('shops/{shop}')->name('shop.')->group(function () {
++    Route::get('devices', [ShopDeviceController::class, 'index'])->name('devices.index');
++    Route::post('devices/{device}/wipe', [ShopDeviceController::class, 'wipe'])->name('devices.wipe');
++    Route::patch('tax', [ShopController::class, 'updateTax'])->name('tax.update');
++    Route::get('exports/sales.csv', [ShopExportController::class, 'sales'])->name('exports.sales');
++    Route::get('exports/stock.csv', [ShopExportController::class, 'stock'])->name('exports.stock');
++});
+diff --git a/routes/web.php b/routes/web.php
+index 643222a..8da4432 100644
+--- a/routes/web.php
++++ b/routes/web.php
+@@ -5,6 +5,7 @@
+ use Illuminate\Foundation\Application;
+ use Illuminate\Support\Facades\Route;
+ use App\Models\Shift;
++use App\Models\Shop;
+ use Inertia\Inertia;
+ use Illuminate\Support\Facades\Auth;
+ 
+@@ -35,6 +36,8 @@
+         ],
+         'shopId' => $user->shop_id ?? null,
+         'shops' => $user->shopsOwned ?? [], // optional if owner dashboards need it
++        // The shop this device works for, so its name is on every slip
++        'shop' => $user->shop_id ? Shop::query()->select(['id', 'name'])->find($user->shop_id) : null,
+         'shift' => $currentShift ? [
+             'id' => $currentShift->id,
+             'opened_at' => $currentShift->opened_at,
+@@ -74,6 +77,12 @@
+     // Register device mesh (WebRTC signaling) Sub-Router
+     require __DIR__ . '/devices.php';
+ 
++    // Register shop administration (devices, tax, exports)
++    require __DIR__ . '/shop_admin.php';
++
++    // Accountant's shop accounts
++    require __DIR__ . '/accountant.php';
++
+     // Register Audit Sub-Router
+     require __DIR__ . '/audit.php';
+ });
+diff --git a/tests/Feature/AccountsAndExceptionsTest.php b/tests/Feature/AccountsAndExceptionsTest.php
+new file mode 100644
+index 0000000..c5e8a51
+--- /dev/null
++++ b/tests/Feature/AccountsAndExceptionsTest.php
+@@ -0,0 +1,170 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Enums\ShopType;
++use App\Enums\UserRole;
++use App\Models\LicenseExceptionRequest;
++use App\Models\Shop;
++use App\Models\ShopLicense;
++use App\Models\User;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Illuminate\Support\Facades\Mail;
++use Tests\TestCase;
++
++class AccountsAndExceptionsTest extends TestCase
++{
++    use RefreshDatabase;
++
++    private function shop(string $name = 'Harare Central'): Shop
++    {
++        return Shop::create([
++            'name' => $name,
++            'shop_type' => ShopType::BAR,
++            'latitude' => -17.8292,
++            'longitude' => 31.0522,
++            'allowed_radius' => 150,
++        ]);
++    }
++
++    private function system(UserRole $role): User
++    {
++        return User::factory()->create(['role' => $role, 'shop_id' => null]);
++    }
++
++    // ------------------------------------------------------------ accountant
++
++    public function test_only_accountants_and_the_admin_see_shop_accounts(): void
++    {
++        $this->shop();
++
++        $this->actingAs($this->system(UserRole::SYSTEM_ACCOUNTANT))->getJson('/accountant')->assertOk()->assertJsonCount(1, 'shops');
++        $this->actingAs($this->system(UserRole::SYSTEM_ADMIN))->getJson('/accountant')->assertOk();
++        $this->actingAs($this->system(UserRole::SYSTEM_TECHNICIAN))->getJson('/accountant')->assertForbidden();
++        $this->actingAs(User::factory()->create(['role' => UserRole::CASHIER, 'shop_id' => $this->shop('B')->id]))
++            ->getJson('/accountant')->assertForbidden();
++    }
++
++    public function test_recording_a_payment_adds_days_after_any_time_left(): void
++    {
++        $shop = $this->shop();
++        $accountant = $this->system(UserRole::SYSTEM_ACCOUNTANT);
++
++        $this->actingAs($accountant)->postJson("/accountant/shops/{$shop->id}/payments", ['days' => 30])->assertOk();
++        $first = ShopLicense::where('shop_id', $shop->id)->firstOrFail();
++        $this->assertTrue($first->isCurrentlyValid());
++        $this->assertGreaterThanOrEqual(29, $first->daysRemaining());
++
++        // paying again before the end adds to the time left, rather than replacing it
++        $this->actingAs($accountant)->postJson("/accountant/shops/{$shop->id}/payments", ['days' => 30])->assertOk();
++        $this->assertGreaterThanOrEqual(59, ShopLicense::where('shop_id', $shop->id)->firstOrFail()->daysRemaining());
++        $this->assertDatabaseHas('admin_license_events', ['shop_id' => $shop->id, 'action' => 'payment_recorded']);
++    }
++
++    public function test_an_overdue_shop_gets_a_reminder_at_each_owner_address(): void
++    {
++        Mail::fake();
++        $shop = $this->shop();
++        $owner = User::factory()->owner()->create(['email' => 'owner@example.test']);
++        $shop->owners()->attach($owner->id);
++
++        $this->actingAs($this->system(UserRole::SYSTEM_ACCOUNTANT))
++            ->postJson("/accountant/shops/{$shop->id}/warn", [])
++            ->assertOk()->assertJsonPath('sent_to', 1);
++
++        Mail::assertSentCount(1);
++        $this->assertDatabaseHas('admin_license_events', ['shop_id' => $shop->id, 'action' => 'warning_sent']);
++    }
++
++    // ------------------------------------------------------------ exceptions
++
++    public function test_an_exception_is_requested_by_the_accountant_and_only_the_admin_decides_it(): void
++    {
++        $shop = $this->shop();
++        $accountant = $this->system(UserRole::SYSTEM_ACCOUNTANT);
++        $admin = $this->system(UserRole::SYSTEM_ADMIN);
++
++        $this->actingAs($accountant)->postJson("/accountant/shops/{$shop->id}/exceptions", [
++            'days' => 14, 'reason' => 'Owner is travelling and will pay on return',
++        ])->assertCreated();
++
++        $request = LicenseExceptionRequest::firstOrFail();
++        $this->assertSame('pending', $request->status);
++
++        $this->actingAs($accountant)->postJson("/admin/exception-requests/{$request->id}/approve", [])
++            ->assertForbidden();
++
++        $this->actingAs($admin)->postJson("/admin/exception-requests/{$request->id}/approve", ['decision_note' => 'Agreed'])
++            ->assertOk();
++
++        $this->assertSame('approved', $request->fresh()->status);
++        $this->assertTrue(ShopLicense::where('shop_id', $shop->id)->firstOrFail()->isCurrentlyValid());
++        $this->assertDatabaseHas('admin_license_events', ['shop_id' => $shop->id, 'action' => 'exception_approved']);
++    }
++
++    public function test_a_decided_request_cannot_be_decided_again(): void
++    {
++        $shop = $this->shop();
++        $request = LicenseExceptionRequest::create([
++            'shop_id' => $shop->id,
++            'requested_by' => $this->system(UserRole::SYSTEM_ACCOUNTANT)->id,
++            'days' => 7,
++            'reason' => 'Test',
++            'status' => 'denied',
++        ]);
++
++        $this->actingAs($this->system(UserRole::SYSTEM_ADMIN))
++            ->postJson("/admin/exception-requests/{$request->id}/approve", [])
++            ->assertStatus(422);
++    }
++
++    // ------------------------------------------------------------ system users
++
++    public function test_the_admin_creates_a_system_user_who_never_chose_a_password(): void
++    {
++        Mail::fake();
++        $admin = $this->system(UserRole::SYSTEM_ADMIN);
++
++        $this->actingAs($admin)->postJson('/admin/users', [
++            'name' => 'Farai', 'email' => 'farai@example.test', 'role' => 'system_accountant',
++            'password' => 'ignored-because-the-admin-never-sets-one',
++        ])->assertCreated();
++
++        $user = User::where('email', 'farai@example.test')->firstOrFail();
++        $this->assertSame(UserRole::SYSTEM_ACCOUNTANT, $user->role);
++        $this->assertTrue((bool) $user->must_change_password);
++        $this->assertFalse(\Illuminate\Support\Facades\Hash::check('ignored-because-the-admin-never-sets-one', $user->password));
++    }
++
++    public function test_a_new_system_user_must_choose_their_own_password_at_first_sign_in(): void
++    {
++        $admin = $this->system(UserRole::SYSTEM_ADMIN);
++        $this->actingAs($admin)->postJson('/admin/users', [
++            'name' => 'Tino', 'email' => 'tino@example.test', 'role' => 'system_staff',
++        ])->assertCreated();
++
++        $staff = User::where('email', 'tino@example.test')->firstOrFail();
++        $this->actingAs($staff)->get('/dashboard')->assertRedirect('/password/change-required');
++    }
++
++    public function test_nobody_removes_their_own_account_and_only_the_admin_removes_users(): void
++    {
++        $admin = $this->system(UserRole::SYSTEM_ADMIN);
++        $staff = $this->system(UserRole::SYSTEM_STAFF);
++
++        $this->actingAs($admin)->deleteJson("/admin/users/{$admin->id}")->assertStatus(422);
++        $this->actingAs($this->system(UserRole::SYSTEM_ACCOUNTANT))->deleteJson("/admin/users/{$staff->id}")->assertForbidden();
++        $this->actingAs($admin)->deleteJson("/admin/users/{$staff->id}")->assertOk();
++    }
++
++    // ------------------------------------------------------------ receipts
++
++    public function test_staff_devices_are_told_their_shop_name_on_the_dashboard(): void
++    {
++        $shop = $this->shop('Harare Central Flagship');
++        $cashier = User::factory()->create(['role' => UserRole::CASHIER, 'shop_id' => $shop->id]);
++
++        $this->actingAs($cashier)->get('/dashboard')
++            ->assertInertia(fn ($page) => $page->where('shop.name', 'Harare Central Flagship'));
++    }
++}
+diff --git a/tests/Feature/ShopAdminTest.php b/tests/Feature/ShopAdminTest.php
+new file mode 100644
+index 0000000..156a799
+--- /dev/null
++++ b/tests/Feature/ShopAdminTest.php
+@@ -0,0 +1,183 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Enums\ShopType;
++use App\Enums\UserRole;
++use App\Models\Shop;
++use App\Models\ShopDevice;
++use App\Models\User;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Illuminate\Support\Str;
++use Tests\TestCase;
++
++class ShopAdminTest extends TestCase
++{
++    use RefreshDatabase;
++
++    private function shop(string $name = 'Harare Central'): Shop
++    {
++        return Shop::create([
++            'name' => $name,
++            'shop_type' => ShopType::BAR,
++            'latitude' => -17.8292,
++            'longitude' => 31.0522,
++            'allowed_radius' => 150,
++        ]);
++    }
++
++    private function staff(Shop $shop, UserRole $role): User
++    {
++        return User::factory()->create(['shop_id' => $shop->id, 'role' => $role]);
++    }
++
++    private function pair(User $user, string $deviceId): void
++    {
++        $this->actingAs($user)->postJson('/devices/poll', ['device_id' => $deviceId, 'name' => 'Bar'])->assertOk();
++    }
++
++    // ------------------------------------------------------------ device list
++
++    public function test_managers_and_owners_see_every_device_in_their_shop(): void
++    {
++        $shop = $this->shop();
++        $this->pair($this->staff($shop, UserRole::CASHIER), (string) Str::uuid());
++
++        foreach ([$this->staff($shop, UserRole::SHOP_MANAGER), $this->staff($shop, UserRole::MANAGER)] as $user) {
++            $this->actingAs($user)->getJson("/shops/{$shop->id}/devices")
++                ->assertOk()->assertJsonCount(1, 'devices');
++        }
++    }
++
++    public function test_cashiers_and_other_shops_cannot_see_the_device_list(): void
++    {
++        $shop = $this->shop('A');
++        $other = $this->shop('B');
++
++        $this->actingAs($this->staff($shop, UserRole::CASHIER))
++            ->getJson("/shops/{$shop->id}/devices")->assertForbidden();
++        $this->actingAs($this->staff($other, UserRole::SHOP_MANAGER))
++            ->getJson("/shops/{$shop->id}/devices")->assertForbidden();
++    }
++
++    // ------------------------------------------------------------ removing
++
++    public function test_a_removed_device_is_refused_on_poll_and_on_sales_uploads(): void
++    {
++        $shop = $this->shop();
++        $device = (string) Str::uuid();
++        $cashier = $this->staff($shop, UserRole::CASHIER);
++        $this->pair($cashier, $device);
++
++        $this->actingAs($this->staff($shop, UserRole::SHOP_MANAGER))
++            ->postJson("/shops/{$shop->id}/devices/{$device}/wipe")
++            ->assertOk()->assertJsonPath('removed', true);
++
++        $this->assertNotNull(ShopDevice::find($device)->blacklisted_at);
++
++        $this->actingAs($cashier)->postJson('/devices/poll', ['device_id' => $device])
++            ->assertStatus(403)->assertJsonPath('error', 'device_blacklisted');
++
++        $this->actingAs($cashier)
++            ->withHeaders(['X-Device-Id' => $device])
++            ->postJson('/sales/sync-orders', ['orders' => []])
++            ->assertStatus(403)->assertJsonPath('error', 'device_blacklisted');
++    }
++
++    public function test_a_removed_device_stays_refused_even_when_it_claims_another_shop(): void
++    {
++        $shop = $this->shop('A');
++        $other = $this->shop('B');
++        $device = (string) Str::uuid();
++        $this->pair($this->staff($shop, UserRole::CASHIER), $device);
++        $this->actingAs($this->staff($shop, UserRole::MANAGER))->postJson("/shops/{$shop->id}/devices/{$device}/wipe")->assertOk();
++
++        $this->actingAs($this->staff($other, UserRole::CASHIER))
++            ->postJson('/devices/poll', ['device_id' => $device])
++            ->assertStatus(403);
++    }
++
++    public function test_managers_cannot_remove_a_device_from_another_shop(): void
++    {
++        $shop = $this->shop('A');
++        $other = $this->shop('B');
++        $device = (string) Str::uuid();
++        $this->pair($this->staff($shop, UserRole::CASHIER), $device);
++
++        $this->actingAs($this->staff($other, UserRole::MANAGER))
++            ->postJson("/shops/{$other->id}/devices/{$device}/wipe")
++            ->assertNotFound();
++        $this->assertNull(ShopDevice::find($device)->blacklisted_at);
++    }
++
++    // ------------------------------------------------------------ tax
++
++    public function test_a_shop_manager_sets_and_clears_the_tax_rate(): void
++    {
++        $shop = $this->shop();
++        $manager = $this->staff($shop, UserRole::SHOP_MANAGER);
++
++        $this->actingAs($manager)->patchJson("/shops/{$shop->id}/tax", ['tax_rate' => 15])
++            ->assertOk()->assertJsonPath('tax_rate', '15.00');
++        $this->actingAs($manager)->patchJson("/shops/{$shop->id}/tax", ['tax_rate' => null])
++            ->assertOk()->assertJsonPath('tax_rate', null);
++    }
++
++    public function test_the_tax_rate_must_be_a_sensible_percentage_and_cashiers_cannot_set_it(): void
++    {
++        $shop = $this->shop();
++        $manager = $this->staff($shop, UserRole::MANAGER);
++
++        $this->actingAs($manager)->patchJson("/shops/{$shop->id}/tax", ['tax_rate' => 150])->assertStatus(422);
++        $this->actingAs($manager)->patchJson("/shops/{$shop->id}/tax", ['tax_rate' => -1])->assertStatus(422);
++        $this->actingAs($this->staff($shop, UserRole::CASHIER))
++            ->patchJson("/shops/{$shop->id}/tax", ['tax_rate' => 10])->assertForbidden();
++    }
++
++    public function test_devices_are_told_the_tax_rate_with_every_poll(): void
++    {
++        $shop = $this->shop();
++        $shop->update(['tax_rate' => 12.5]);
++
++        $this->actingAs($this->staff($shop, UserRole::CASHIER))
++            ->postJson('/devices/poll', ['device_id' => (string) Str::uuid()])
++            ->assertOk()->assertJsonPath('shop_settings.tax_rate', '12.50');
++    }
++
++    // ------------------------------------------------------------ exports
++
++    public function test_owners_and_managers_can_download_sales_and_stock_and_others_cannot(): void
++    {
++        $shop = $this->shop();
++        $owner = User::factory()->owner()->create();
++        $shop->owners()->attach($owner->id);
++
++        $this->actingAs($owner)->get("/shops/{$shop->id}/exports/sales.csv")
++            ->assertOk()->assertHeader('content-type', 'text/csv; charset=UTF-8');
++        $this->actingAs($this->staff($shop, UserRole::SHOP_MANAGER))->get("/shops/{$shop->id}/exports/stock.csv")
++            ->assertOk();
++        $this->actingAs($this->staff($shop, UserRole::CASHIER))->get("/shops/{$shop->id}/exports/sales.csv")
++            ->assertForbidden();
++    }
++
++    // ------------------------------------------------------------ PIN
++
++    public function test_nobody_resets_their_own_pin(): void
++    {
++        $shop = $this->shop();
++        $manager = $this->staff($shop, UserRole::MANAGER);
++
++        $this->actingAs($manager)->postJson("/staff/{$manager->id}/reset-pin", ['pin' => '4321'])
++            ->assertForbidden();
++    }
++
++    public function test_a_manager_resets_a_cashiers_pin(): void
++    {
++        $shop = $this->shop();
++        $manager = $this->staff($shop, UserRole::MANAGER);
++        $cashier = $this->staff($shop, UserRole::CASHIER);
++
++        $this->actingAs($manager)->postJson("/staff/{$cashier->id}/reset-pin", ['pin' => '4321'])
++            ->assertOk();
++    }
++}
+diff --git a/tests/js/sync/engine.test.js b/tests/js/sync/engine.test.js
+index 8bc45a5..3e8290b 100644
+--- a/tests/js/sync/engine.test.js
++++ b/tests/js/sync/engine.test.js
+@@ -259,7 +259,7 @@ describe("engine", () => {
+         const stored = { terminal_shop_settings: JSON.stringify({ autoPrintReceipts: true, kitchenCategoryIds: ["c9"] }), terminal_known_kitchens: JSON.stringify([{ id: "k", name: "Pass" }]) };
+         const a = mk("aaaa1111-0000-4000-8000-000000000001", server, stored);
+         const snap = a.engine.getSnapshot();
+-        expect(snap.shopSettings).toEqual({ autoPrintReceipts: true, kitchenCategoryIds: ["c9"], barCategoryIds: null });
++        expect(snap.shopSettings).toEqual({ autoPrintReceipts: true, kitchenCategoryIds: ["c9"], barCategoryIds: null, taxRate: null });
+         expect(snap.knownKitchens).toEqual([{ id: "k", name: "Pass" }]);
+     });
+ 
+diff --git a/tests/js/ui/accountsAdmin.test.jsx b/tests/js/ui/accountsAdmin.test.jsx
+new file mode 100644
+index 0000000..7ff304f
+--- /dev/null
++++ b/tests/js/ui/accountsAdmin.test.jsx
+@@ -0,0 +1,126 @@
++// Accountant's shop accounts, the system user list, and exception requests.
++import React from "react";
++import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
++import { calls as toastCalls } from "react-hot-toast";
++
++const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }));
++vi.mock("axios", () => ({ default: api }));
++
++import Accountant from "@/Pages/Dashboards/Accountant";
++import SystemUsers from "@/Components/Admin/SystemUsers";
++import ExceptionRequests from "@/Components/Admin/ExceptionRequests";
++
++beforeEach(() => {
++    toastCalls.length = 0;
++    api.get.mockReset();
++    api.post.mockReset();
++    api.delete.mockReset();
++    globalThis.route = (name, arg) => `${name}:${arg ?? ""}`;
++});
++afterEach(() => {
++    cleanup();
++    delete globalThis.route;
++    vi.restoreAllMocks();
++});
++
++describe("accountant: shop accounts", () => {
++    const shops = [
++        { id: "s1", name: "Harare Central", owners: ["owner@x.co"], status: "active", expires_at: "2027-01-30", days_remaining: 20, pending_request: false },
++        { id: "s2", name: "Ruwa Bar", owners: [], status: "expired", expires_at: "2026-11-01", days_remaining: null, pending_request: true },
++    ];
++
++    beforeEach(() => {
++        api.get.mockResolvedValue({ data: { shops, my_requests: [] } });
++    });
++
++    it("shows who has paid and who is overdue", async () => {
++        render(<Accountant auth={{ user: { name: "Chipo" } }} />);
++        expect(await screen.findByText("Paid up")).toBeTruthy();
++        expect(screen.getByText("Overdue")).toBeTruthy();
++        expect(screen.getByText(/20 days left/)).toBeTruthy();
++        expect(screen.getByText("Exception pending")).toBeTruthy();
++    });
++
++    it("sends a payment reminder through the accountant route", async () => {
++        api.post.mockResolvedValue({ data: { sent_to: 1 } });
++        render(<Accountant auth={{ user: { name: "Chipo" } }} />);
++        fireEvent.click((await screen.findAllByText("Send payment reminder"))[0]);
++        await waitFor(() => expect(api.post).toHaveBeenCalledWith("accountant.shops.warn:s1", {}));
++    });
++
++    it("records a payment for the number of days entered", async () => {
++        api.post.mockResolvedValue({ data: { expires_at: "2027-03-01" } });
++        render(<Accountant auth={{ user: { name: "Chipo" } }} />);
++        fireEvent.click((await screen.findAllByText("Record payment"))[0]);
++        fireEvent.change(screen.getByDisplayValue("30"), { target: { value: "90" } });
++        fireEvent.click(screen.getByText("Save payment"));
++        await waitFor(() => expect(api.post).toHaveBeenCalledWith("accountant.shops.payments:s1", { days: 90 }));
++    });
++
++    it("cannot request a second exception while one is pending", async () => {
++        render(<Accountant auth={{ user: { name: "Chipo" } }} />);
++        const buttons = await screen.findAllByText("Exception pending");
++        expect(buttons[0].closest("button").disabled).toBe(true);
++    });
++});
++
++describe("admin: system users", () => {
++    beforeEach(() => {
++        api.get.mockResolvedValue({
++            data: [
++                { id: "u1", name: "Tendai", email: "t@x.co", role: "system_staff", is_self: false, is_root: false },
++                { id: "u2", name: "Me", email: "me@x.co", role: "system_admin", is_self: true, is_root: true },
++            ],
++        });
++    });
++
++    it("lists system users, and only offers Remove for others", async () => {
++        render(<SystemUsers />);
++        expect(await screen.findByText("Tendai")).toBeTruthy();
++        expect(screen.getAllByText("Remove").length).toBe(1);
++    });
++
++    it("creates a user without asking the admin for a password", async () => {
++        api.post.mockResolvedValue({ data: { id: "u3" } });
++        render(<SystemUsers />);
++        await screen.findByText("Tendai");
++        fireEvent.change(screen.getByPlaceholderText("Full name"), { target: { value: "Farai" } });
++        fireEvent.change(screen.getByPlaceholderText("Email"), { target: { value: "f@x.co" } });
++        fireEvent.click(screen.getByText("Add user"));
++        await waitFor(() => expect(api.post).toHaveBeenCalledWith("admin.users.store:", { name: "Farai", email: "f@x.co", role: "system_staff" }));
++        expect(screen.queryByPlaceholderText(/password/i)).toBeNull();
++        expect(toastCalls.some((c) => c.kind === "success" && /temporary password has been emailed/.test(c.msg))).toBe(true);
++    });
++
++    it("removes a user only after confirmation", async () => {
++        window.confirm = vi.fn(() => true);
++        api.delete.mockResolvedValue({ data: {} });
++        render(<SystemUsers />);
++        fireEvent.click(await screen.findByText("Remove"));
++        await waitFor(() => expect(api.delete).toHaveBeenCalledWith("admin.users.destroy:u1"));
++    });
++
++    it("sends a password reset by email", async () => {
++        api.post.mockResolvedValue({ data: {} });
++        render(<SystemUsers />);
++        fireEvent.click((await screen.findAllByText("Send password reset"))[0]);
++        await waitFor(() => expect(api.post).toHaveBeenCalledWith("admin.users.send-password-reset:u1"));
++    });
++});
++
++describe("admin: exception requests", () => {
++    it("approving adds the days and clears the request from the list", async () => {
++        api.get.mockResolvedValue({ data: { requests: [{ id: 7, shop: "Ruwa Bar", days: 14, reason: "Late payment", requested_by: "Chipo" }] } });
++        api.post.mockResolvedValue({ data: { approved: true } });
++        render(<ExceptionRequests />);
++        fireEvent.click(await screen.findByText("Approve"));
++        await waitFor(() => expect(api.post).toHaveBeenCalledWith("admin.exception-requests.approve:7", { decision_note: null }));
++        expect(toastCalls.some((c) => c.kind === "success" && /14 days added to Ruwa Bar/.test(c.msg))).toBe(true);
++    });
++
++    it("says so when nothing is waiting", async () => {
++        api.get.mockResolvedValue({ data: { requests: [] } });
++        render(<ExceptionRequests />);
++        expect(await screen.findByText("No requests waiting.")).toBeTruthy();
++    });
++});
+diff --git a/tests/js/ui/kitchen.test.jsx b/tests/js/ui/kitchen.test.jsx
+index f57bfa3..199daa4 100644
+--- a/tests/js/ui/kitchen.test.jsx
++++ b/tests/js/ui/kitchen.test.jsx
+@@ -216,7 +216,7 @@ describe("kitchen categories", () => {
+         globalThis.fetch = vi.fn(async () => { throw new TypeError("Failed to fetch"); });
+         mount();
+         await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+-        expect(ctx.shopSettings).toEqual({ autoPrintReceipts: true, kitchenCategoryIds: ["c9"], barCategoryIds: null });
++        expect(ctx.shopSettings).toEqual({ autoPrintReceipts: true, kitchenCategoryIds: ["c9"], barCategoryIds: null, taxRate: null });
+         expect(ctx.isKitchenCategory({ id: "c9" })).toBe(true);
+     });
+ });
+diff --git a/tests/js/ui/shopAdmin.test.jsx b/tests/js/ui/shopAdmin.test.jsx
+new file mode 100644
+index 0000000..74b496e
+--- /dev/null
++++ b/tests/js/ui/shopAdmin.test.jsx
+@@ -0,0 +1,139 @@
++// Client features: tax on slips, missing kitchen and bar warnings, the device list
++// with Remove, the tax rate, the export links, and the message for a removed device.
++import React from "react";
++import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
++import { calls as toastCalls } from "react-hot-toast";
++import { taxNote } from "@/Utils/receipt";
++import { missingStations } from "@/Utils/stations";
++import StationAlerts from "@/Components/Devices/StationAlerts";
++import ShopAdmin from "@/Components/Devices/ShopAdmin";
++import ShopExports from "@/Components/Shop/ShopExports";
++import { handleSyncError } from "@/Utils/SyncUtils";
++
++afterEach(() => {
++    cleanup();
++    vi.restoreAllMocks();
++});
++
++describe("tax on slips", () => {
++    it("no tax line when no rate is set", () => {
++        expect(taxNote(100, null)).toBeNull();
++        expect(taxNote(100, "")).toBeNull();
++        expect(taxNote(100, 0)).toBeNull();
++    });
++
++    it("shows the tax included in the total at the shop's rate", () => {
++        expect(taxNote(115, 15)).toBe("Includes tax 15%: $15.00");
++        expect(taxNote(10, "12.5")).toBe("Includes tax 12.5%: $1.11");
++    });
++});
++
++describe("missing kitchen and bar devices", () => {
++    it("lists kitchens and bars that are used but not connected, not the ones that are", () => {
++        const out = missingStations({
++            kitchens: [{ id: "k1", name: "Hot kitchen" }, { id: "k2", name: "Pass" }],
++            bars: [{ id: "b1", name: "Main bar" }],
++            peers: [{ id: "k2" }],
++            selfId: "me",
++        });
++        expect(out).toEqual([
++            { id: "k1", name: "Hot kitchen", kind: "Kitchen" },
++            { id: "b1", name: "Main bar", kind: "Bar" },
++        ]);
++    });
++
++    it("never warns about this device itself", () => {
++        expect(missingStations({ kitchens: [{ id: "me", name: "Me" }], selfId: "me" })).toEqual([]);
++    });
++
++    it("the banner says what is off, and stays hidden when nothing is", () => {
++        const { container, rerender } = render(<StationAlerts missing={[]} />);
++        expect(container.innerHTML).toBe("");
++        rerender(<StationAlerts missing={[{ id: "k1", name: "Hot kitchen", kind: "Kitchen" }]} />);
++        expect(screen.getByRole("alert").textContent).toMatch(/Hot kitchen \(kitchen\) is offline. Kitchen tickets will not print/);
++    });
++});
++
++describe("device list and tax rate (managers)", () => {
++    const devices = [
++        { device_id: "d1", name: "Bar", user_name: "Tendai", online: true, removed: false, last_sync_at: null },
++        { device_id: "d2", name: "Old phone", user_name: "Farai", online: false, removed: true, last_sync_at: null },
++    ];
++
++    beforeEach(() => {
++        globalThis.fetch = vi.fn(async (url, init) => {
++            if (url === "/shops/s1/devices") return { ok: true, status: 200, json: async () => ({ devices }) };
++            return { ok: true, status: 200, json: async () => ({}) };
++        });
++        window.confirm = vi.fn(() => true);
++    });
++
++    it("is not shown to anyone who cannot manage the shop", () => {
++        const { container } = render(<ShopAdmin shopId="s1" canManage={false} />);
++        expect(container.innerHTML).toBe("");
++        expect(globalThis.fetch).not.toHaveBeenCalled();
++    });
++
++    it("lists every device with its state, and Remove only on devices still in the shop", async () => {
++        render(<ShopAdmin shopId="s1" canManage shopSettings={{ taxRate: null }} />);
++        expect(await screen.findByText("Bar")).toBeTruthy();
++        expect(screen.getByText("Online")).toBeTruthy();
++        expect(screen.getByText("Removed")).toBeTruthy();
++        expect(screen.getAllByText("Remove").length).toBe(1);
++    });
++
++    it("Remove asks first, then removes the device on the server", async () => {
++        render(<ShopAdmin shopId="s1" canManage shopSettings={{ taxRate: null }} />);
++        fireEvent.click(await screen.findByText("Remove"));
++        await waitFor(() =>
++            expect(globalThis.fetch).toHaveBeenCalledWith(
++                "/shops/s1/devices/d1/wipe",
++                expect.objectContaining({ method: "POST" }),
++            ),
++        );
++        expect(toastCalls.some((c) => c.kind === "success" && /has been removed/.test(c.msg))).toBe(true);
++    });
++
++    it("does not remove anything when the manager says no", async () => {
++        window.confirm = vi.fn(() => false);
++        render(<ShopAdmin shopId="s1" canManage shopSettings={{ taxRate: null }} />);
++        fireEvent.click(await screen.findByText("Remove"));
++        expect(globalThis.fetch.mock.calls.some(([u]) => String(u).includes("/wipe"))).toBe(false);
++    });
++
++    it("saves a tax rate, and blank means no tax", async () => {
++        const applied = vi.fn();
++        render(<ShopAdmin shopId="s1" canManage shopSettings={{ taxRate: null }} applyShopSettings={applied} />);
++        await screen.findByText("Bar");
++        fireEvent.change(screen.getByLabelText("Tax rate (%)"), { target: { value: "15" } });
++        fireEvent.click(screen.getByText("Save"));
++        await waitFor(() => expect(applied).toHaveBeenCalledWith({ tax_rate: 15 }));
++        const put = globalThis.fetch.mock.calls.find(([u]) => u === "/shops/s1/tax");
++        expect(JSON.parse(put[1].body)).toEqual({ tax_rate: 15 });
++
++        fireEvent.change(screen.getByLabelText("Tax rate (%)"), { target: { value: "" } });
++        fireEvent.click(screen.getByText("Save"));
++        await waitFor(() => expect(applied).toHaveBeenLastCalledWith({ tax_rate: null }));
++    });
++});
++
++describe("export links (owners)", () => {
++    it("links the sales and stock downloads for the chosen shop and dates", () => {
++        render(<ShopExports shops={[{ id: "s9", name: "Harare Central" }]} />);
++        const sales = screen.getByText(/Sales and tables/).closest("a");
++        expect(sales.getAttribute("href")).toMatch(/^\/shops\/s9\/exports\/sales\.csv\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/);
++        expect(screen.getByText(/Stock \(CSV\)/).closest("a").getAttribute("href")).toBe("/shops/s9/exports/stock.csv");
++    });
++
++    it("shows nothing to someone with no shops", () => {
++        const { container } = render(<ShopExports shops={[]} />);
++        expect(container.innerHTML).toBe("");
++    });
++});
++
++describe("a removed device", () => {
++    it("is told plainly, rather than a generic sync failure", async () => {
++        const res = { ok: false, status: 403, json: async () => ({ error: "device_blacklisted", message: "This device has been removed from the shop." }) };
++        expect(await handleSyncError(res)).toBe("This device has been removed from the shop.");
++    });
++});

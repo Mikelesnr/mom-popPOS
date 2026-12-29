@@ -59,6 +59,75 @@ class AdminAndStaffTest extends TestCase
         $this->assertSame(3, AdminLicenseEvent::where('shop_id', $shop->id)->count());
     }
 
+    public function test_system_staff_can_view_shops_read_only_and_cannot_renew_or_manage_users(): void
+    {
+        $shop = $this->shop();
+        $staff = User::factory()->create(['role' => UserRole::SYSTEM_STAFF, 'shop_id' => null]);
+
+        $this->actingAs($staff)
+            ->getJson('/admin/shops')
+            ->assertOk()
+            ->assertJsonPath('data.0.name', 'Harare Pub')
+            ->assertJsonMissingPath('data.0.last_renewed_by');
+
+        $this->actingAs($staff)->postJson("/admin/shops/{$shop->id}/license/activate", ['days' => 30])->assertForbidden();
+        $this->actingAs($staff)->postJson("/admin/shops/{$shop->id}/license/extend", ['days' => 15])->assertForbidden();
+        $this->actingAs($staff)->postJson("/admin/shops/{$shop->id}/license/deactivate")->assertForbidden();
+        $this->actingAs($staff)->getJson('/admin/users')->assertForbidden();
+        $this->actingAs($staff)->getJson('/admin/exception-requests')->assertForbidden();
+    }
+
+    public function test_accountant_can_renew_and_extend_licenses_and_admin_sees_who_renewed(): void
+    {
+        $shop = $this->shop();
+        $accountant = User::factory()->create([
+            'name' => 'Chipo Accountant',
+            'role' => UserRole::SYSTEM_ACCOUNTANT,
+            'shop_id' => null,
+        ]);
+        $admin = User::factory()->create([
+            'name' => 'Michael Admin',
+            'role' => UserRole::SYSTEM_ADMIN,
+            'shop_id' => null,
+        ]);
+
+        // Accountant sees shop list without last_renewed_by
+        $this->actingAs($accountant)
+            ->getJson('/admin/shops')
+            ->assertOk()
+            ->assertJsonPath('data.0.name', 'Harare Pub')
+            ->assertJsonMissingPath('data.0.last_renewed_by');
+
+        // Accountant can activate (30d) and extend a license, but cannot deactivate or override manually
+        $this->actingAs($accountant)
+            ->postJson("/admin/shops/{$shop->id}/license/activate", ['days' => 30])
+            ->assertOk()
+            ->assertJsonPath('is_currently_valid', true);
+
+        $this->travel(2)->seconds();
+
+        $this->actingAs($accountant)
+            ->postJson("/admin/shops/{$shop->id}/license/extend", ['days' => 15, 'notes' => 'EcoCash ref 99'])
+            ->assertOk()
+            ->assertJsonPath('license.duration_days', 45);
+
+        $this->actingAs($accountant)->postJson("/admin/shops/{$shop->id}/license/deactivate")->assertForbidden();
+        $this->actingAs($accountant)->patchJson("/admin/shops/{$shop->id}/license", [
+            'paid_date' => now()->toDateString(),
+            'duration_days' => 10,
+            'paid_status' => true,
+        ])->assertForbidden();
+
+        // Admin sees who renewed the license on GET /admin/shops
+        $this->actingAs($admin)
+            ->getJson('/admin/shops')
+            ->assertOk()
+            ->assertJsonPath('data.0.last_renewed_by.name', 'Chipo Accountant')
+            ->assertJsonPath('data.0.last_renewed_by.role', 'system_accountant')
+            ->assertJsonPath('data.0.last_renewed_by.action', 'extend')
+            ->assertJsonPath('data.0.last_renewed_by.days', 15);
+    }
+
     public function test_system_admin_user_management_respects_platform_roles(): void
     {
         $admin = User::factory()->create(['role' => UserRole::SYSTEM_ADMIN]);

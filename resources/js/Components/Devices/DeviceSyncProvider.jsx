@@ -13,6 +13,9 @@ import toast from "react-hot-toast";
 import { db } from "@/Utils/db";
 import { getEngine } from "@/Sync/engine";
 import { readCsrfHeaders } from "@/Sync/rtc";
+import { taxNote } from "@/Utils/receipt";
+import { missingStations } from "@/Utils/stations";
+import StationAlerts from "./StationAlerts";
 import { RemotePrintHost } from "./RemotePrintHost";
 import DeviceStatusPill from "./DeviceStatusPill";
 import BackgroundSync from "./BackgroundSync";
@@ -33,6 +36,7 @@ const NO_SETTINGS = {
 // What components get when there is no shop (owners, admins) or no provider.
 const INERT = {
     enabled: false,
+    shopName: "",
     peers: [],
     printers: [],
     routes: { bill: "" },
@@ -187,9 +191,13 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
         (props) => ({
             template: "bill",
             title: props.title || "Bill",
-            props: { shopName: shopName || "Mom&Pop POS", ...props },
+            props: {
+                shopName: shopName || "",
+                taxNote: taxNote(props.totals?.total, snap.shopSettings.taxRate),
+                ...props,
+            },
         }),
-        [shopName],
+        [shopName, snap.shopSettings.taxRate],
     );
 
     // Returns true when the bill went to another device's printer, so the
@@ -284,7 +292,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
                 template: "kitchen",
                 title: `Kitchen ${tableName || (orderNo ? `order ${orderNo}` : "")}`.trim(),
                 props: {
-                    shopName: shopName || "Mom&Pop POS",
+                    shopName: shopName || "",
                     tableName: tableName || null,
                     orderNo: orderNo ?? null,
                     staff: userName,
@@ -358,7 +366,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
                 template: "bar",
                 title: `Bar ${tableName || (orderNo ? `order ${orderNo}` : "")}`.trim(),
                 props: {
-                    shopName: shopName || "Mom&Pop POS",
+                    shopName: shopName || "",
                     tableName: tableName || null,
                     orderNo: orderNo ?? null,
                     staff: userName,
@@ -433,9 +441,24 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
         [engine, shopId],
     );
 
+    // Stations this shop has used that are off right now (managers see a warning).
+    const missing = useMemo(
+        () =>
+            canManageShop
+                ? missingStations({
+                      kitchens: snap.knownKitchens,
+                      bars: snap.knownBars,
+                      peers: snap.peers,
+                      selfId: snap.deviceId,
+                  })
+                : [],
+        [canManageShop, snap],
+    );
+
     const value = useMemo(
         () => ({
             enabled: true,
+            shopName,
             deviceId: snap.deviceId,
             deviceName: snap.name,
             canPrint: snap.canPrint,
@@ -454,7 +477,9 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
             getDiagnostics: engine.getDiagnostics,
             routes: snap.routes,
             printers,
+            shopId,
             setDeviceName: engine.setName,
+            applyShopSettings: engine.applyShopSettings,
             setCanPrint: engine.setCanPrint,
             setKitchen: engine.setKitchen,
             setBar: engine.setBar,
@@ -493,6 +518,7 @@ function ActiveProvider({ shopId, userId, userName, role, children }) {
             {children}
             <RemotePrintHost ref={hostRef} />
             <DeviceStatusPill />
+            <StationAlerts missing={missing} />
             <BackgroundSync />
         </DeviceSyncContext.Provider>
     );

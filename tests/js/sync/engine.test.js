@@ -259,7 +259,7 @@ describe("engine", () => {
         const stored = { terminal_shop_settings: JSON.stringify({ autoPrintReceipts: true, kitchenCategoryIds: ["c9"] }), terminal_known_kitchens: JSON.stringify([{ id: "k", name: "Pass" }]) };
         const a = mk("aaaa1111-0000-4000-8000-000000000001", server, stored);
         const snap = a.engine.getSnapshot();
-        expect(snap.shopSettings).toEqual({ autoPrintReceipts: true, kitchenCategoryIds: ["c9"], barCategoryIds: null });
+        expect(snap.shopSettings).toEqual({ autoPrintReceipts: true, kitchenCategoryIds: ["c9"], barCategoryIds: null, taxRate: null });
         expect(snap.knownKitchens).toEqual([{ id: "k", name: "Pass" }]);
     });
 

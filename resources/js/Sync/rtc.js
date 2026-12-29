@@ -88,6 +88,7 @@ export function createRTCMesh({
     onStatus = () => {},
     onAuthLost = () => {}, // the server says this session is no longer allowed
     onShopSettings = () => {}, // print settings the server returns with every poll
+    onRemoved = () => {}, // management removed this device from the shop
     now = () => Date.now(),
 }) {
     const conns = new Map(); // peerId -> conn
@@ -519,6 +520,7 @@ export function createRTCMesh({
                 can_print: !!self.canPrint,
                 is_kitchen: !!self.isKitchen,
                 is_bar: !!self.isBar,
+                last_sync_at: globalThis.localStorage?.getItem?.("terminal_last_sync") || null,
             });
             if (signalingUp !== true) {
                 note("server reachable", {}, "info");
@@ -559,6 +561,15 @@ export function createRTCMesh({
             for (const id of known.keys()) maybeConnect(id);
             for (const m of res.messages || []) await handleSignal(m);
         } catch (err) {
+            if (err?.body?.error === "device_blacklisted") {
+                // Removed by management: stop for good and clear this shop's data.
+                note("device removed from shop", {}, "warn");
+                stopped = true;
+                clearTimeout(pollTimer);
+                clearInterval(pingTimer);
+                onRemoved(err);
+                return;
+            }
             if ([401, 403, 419].includes(err?.status)) {
                 // Logged out or not allowed any more. Stop quietly instead of
                 // hammering the server every two seconds, but say why.
@@ -679,6 +690,7 @@ export function createHttpSignaling({
         if (!res.ok) {
             const err = new Error(`signaling ${res.status}`);
             err.status = res.status;
+            err.body = await res.json().catch(() => ({}));
             throw err;
         }
         return res.json().catch(() => ({}));

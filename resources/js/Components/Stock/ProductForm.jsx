@@ -35,8 +35,9 @@ export default function ProductForm() {
                 .toArray();
         }, [currentShopId]) || [];
 
+    const bottleUnits = units.filter((u) => u.type === "bottle");
     const filteredUnits = isBottle
-        ? units
+        ? (bottleUnits.length > 0 ? bottleUnits : units)
         : units.filter((u) => u.type === "unit");
 
     const { data, setData, post, processing, errors, reset } = useForm({
@@ -215,8 +216,13 @@ export default function ProductForm() {
                             type="checkbox"
                             checked={isBottle}
                             onChange={(e) => {
-                                setIsBottle(e.target.checked);
-                                setData("is_bottle", e.target.checked);
+                                const checked = e.target.checked;
+                                setIsBottle(checked);
+                                setData((prev) => ({
+                                    ...prev,
+                                    is_bottle: checked,
+                                    unit_id: "",
+                                }));
                             }}
                             className="w-5 h-5 text-blue-600 cursor-pointer"
                         />
