@@ -24,9 +24,11 @@ class ShopPrintSettings
     public static function for(string $shopId): array
     {
         return Cache::remember(self::key($shopId), self::TTL_SECONDS, function () use ($shopId) {
+            $taxRate = Shop::query()->whereKey($shopId)->value('tax_rate');
+
             return [
                 'auto_print_receipts' => (bool) Shop::query()->whereKey($shopId)->value('auto_print_receipts'),
-                'tax_rate' => Shop::query()->whereKey($shopId)->value('tax_rate'),
+                'tax_rate' => !is_null($taxRate) ? number_format((float) $taxRate, 2, '.', '') : null,
                 'kitchen_category_ids' => Category::query()
                     ->where('shop_id', $shopId)
                     ->where('is_kitchen', true)

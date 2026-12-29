@@ -154,8 +154,10 @@ class AppServiceProvider extends ServiceProvider
 
         // Accountants (and the system admin) work on shop accounts and payments
         Gate::define('system-accountant', function (User $user) {
-            return in_array($user->role, [UserRole::SYSTEM_ACCOUNTANT, UserRole::SYSTEM_ADMIN], true);
+            $roleVal = is_object($user->role) ? $user->role->value : (string)$user->role;
+            return in_array($roleVal, ['system_accountant', 'system_admin'], true);
         });
+
 
         // Global Platform Accounting Gate (Future-proofed global audits)
         Gate::define('system-audit', function (User $user) {
