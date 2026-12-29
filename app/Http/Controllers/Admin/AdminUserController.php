@@ -89,16 +89,32 @@ class AdminUserController extends Controller
             abort(403, 'You do not have permission to create that role.');
         }
 
-        $validated = $this->validateUserInput($request);
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', Rule::unique('users')],
+        ]);
+
+        // The admin never sees or chooses the password. A temporary one is emailed,
+        // and the user must set their own before they can use the system.
+        $temporary = \Illuminate\Support\Str::password(14);
 
         $user = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
-            'password' => Hash::make($validated['password']),
+            'password' => Hash::make($temporary),
             'role' => UserRole::from($request->role),
             'shop_id' => null,
             'email_verified_at' => now(),
+            'must_change_password' => true,
         ]);
+
+        \Illuminate\Support\Facades\Mail::raw(
+            "Hello {$user->name},\n\nA Mom & Pop POS staff account has been created for you.\n\n"
+            . "Sign in at " . url('/login') . " with:\nEmail: {$user->email}\nTemporary password: {$temporary}\n\n"
+            . "You will be asked to choose your own password when you first sign in. "
+            . "If you forget it later, use Forgot password on the sign-in page.",
+            fn ($m) => $m->to($user->email)->subject('Your Mom & Pop POS account'),
+        );
 
         return response()->json([
             'id' => $user->id,
@@ -182,6 +198,10 @@ class AdminUserController extends Controller
         Gate::authorize('system-admin');
 
         $me = $request->user();
+
+        if ($user->id === $me->id) {
+            abort(422, 'You cannot remove your own account.');
+        }
 
         if ($user->isRootAdmin()) {
             abort(403, 'The root administrator cannot be deleted.');

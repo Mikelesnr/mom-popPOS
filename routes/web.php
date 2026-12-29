@@ -5,6 +5,7 @@ use App\Http\Controllers\Expenses\ExpenseController;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
 use App\Models\Shift;
+use App\Models\Shop;
 use Inertia\Inertia;
 use Illuminate\Support\Facades\Auth;
 
@@ -35,6 +36,8 @@ Route::get('/dashboard', function () {
         ],
         'shopId' => $user->shop_id ?? null,
         'shops' => $user->shopsOwned ?? [], // optional if owner dashboards need it
+        // The shop this device works for, so its name is on every slip
+        'shop' => $user->shop_id ? Shop::query()->select(['id', 'name'])->find($user->shop_id) : null,
         'shift' => $currentShift ? [
             'id' => $currentShift->id,
             'opened_at' => $currentShift->opened_at,
@@ -73,6 +76,15 @@ Route::middleware('auth')->group(function () {
 
     // Register device mesh (WebRTC signaling) Sub-Router
     require __DIR__ . '/devices.php';
+
+    // Register shop administration (devices, tax, exports)
+    require __DIR__ . '/shop_admin.php';
+
+    // Accountant's shop accounts
+    require __DIR__ . '/accountant.php';
+
+    // Platform technician console (health, traffic, stolen devices, password resets)
+    require __DIR__ . '/technician.php';
 
     // Register Audit Sub-Router
     require __DIR__ . '/audit.php';

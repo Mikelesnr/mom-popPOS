@@ -19,6 +19,7 @@ vi.mock("@/Components/Sales/ALLTables", () => ({ default: () => "AllTables-SCREE
 vi.mock("@/Components/Audit/AuditComponent", () => ({ default: () => "AuditComponent-SCREEN" }));
 vi.mock("@/Components/Stock/RecipesManager", () => ({ default: (props) => (props.open ? "RECIPES-POPUP" : null) }));
 vi.mock("@/Components/Shop/StaffList", () => ({ default: () => "StaffList-SCREEN" }));
+vi.mock("@/Components/Devices/DevicesManager", () => ({ default: () => "DevicesManager-SCREEN" }));
 
 import ShopManager from "@/Pages/Dashboards/ShopManager";
 import Manager from "@/Pages/Dashboards/Manger";
@@ -81,7 +82,7 @@ describe("shop manager", () => {
         mount(ShopManager, "shop_manager");
         menu();
         const dialog = screen.getByRole("dialog");
-        for (const label of ["POS Terminal", "Manage Tables", "Add Product", "Edit Product", "Add Stock", "Waste Log", "Stock Count", "Cashup", "Expenses", "Staff", "Audit", "Recipes"]) {
+        for (const label of ["POS Terminal", "Manage Tables", "Add Product", "Edit Product", "Add Stock", "Waste Log", "Stock Count", "Cashup", "Expenses", "Staff", "Devices", "Audit", "Recipes"]) {
             expect(within(dialog).getByText(label)).toBeTruthy();
         }
     });
@@ -107,7 +108,7 @@ describe("shop manager", () => {
         const expectations = {
             "Manage Tables": "AllTables-SCREEN", "Add Product": "ProductForm-SCREEN", "Edit Product": "EditProductForm-SCREEN",
             "Add Stock": "AddStockWorksheet-SCREEN", "Waste Log": "WasteLogForm-SCREEN", "Stock Count": "StockCountWorksheet-SCREEN",
-            Cashup: "Cashup-SCREEN", Expenses: "ExpenseManager-SCREEN", Staff: "StaffList-SCREEN", Audit: "AuditComponent-SCREEN",
+            Cashup: "Cashup-SCREEN", Expenses: "ExpenseManager-SCREEN", Staff: "StaffList-SCREEN", Devices: "DevicesManager-SCREEN", Audit: "AuditComponent-SCREEN",
             "POS Terminal": "TerminalPointOfSale-SCREEN",
         };
         for (const [label, text] of Object.entries(expectations)) {
@@ -127,12 +128,14 @@ describe("shop manager", () => {
 });
 
 describe("manager", () => {
-    it("has the manager's navigation and switches screens", () => {
+    it("has the manager's navigation including Devices and switches screens", () => {
         mount(Manager, "manager");
         menu();
-        expect(within(screen.getByRole("dialog")).getByText("POS Terminal")).toBeTruthy();
-        fireEvent.click(within(screen.getByRole("dialog")).getByText("Cashup"));
-        expect(screen.getByText("Cashup-SCREEN")).toBeTruthy();
+        const dialog = screen.getByRole("dialog");
+        expect(within(dialog).getByText("POS Terminal")).toBeTruthy();
+        expect(within(dialog).getByText("Devices")).toBeTruthy();
+        fireEvent.click(within(dialog).getByText("Devices"));
+        expect(screen.getByText("DevicesManager-SCREEN")).toBeTruthy();
     });
 
     it("Recipes is a pop-up here too", () => {

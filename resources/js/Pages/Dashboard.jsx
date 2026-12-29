@@ -4,6 +4,8 @@ import StaffLayout from "@/Layouts/StaffLayout";
 import { Head } from "@inertiajs/react";
 import { syncPortfolioToDexie } from "@/Utils/db";
 import AdminDashboard from "./Dashboards/Admin";
+import TechnicianDashboard from "./Dashboards/Technician";
+import AccountantDashboard from "./Dashboards/Accountant";
 import OwnerDashboard from "./Dashboards/Owner";
 import ShopManagerDashboard from "./Dashboards/ShopManager";
 import ManagerDashboard from "./Dashboards/Manger";
@@ -13,7 +15,7 @@ import { syncUserToDexie } from "@/Utils/db";
 // Roles whose dashboard is a till screen inside the staff shell.
 const STAFF_SHELL_ROLES = ["shop_manager", "manager", "cashier", "bartender", "waiter"];
 
-export default function Dashboard({ auth, shopId, shopType, shops, shift }) {
+export default function Dashboard({ auth, shopId, shopType, shops, shift, shop }) {
     const [hasAttemptedFetch, setHasAttemptedFetch] = React.useState(false);
 
     useEffect(() => {
@@ -47,6 +49,13 @@ export default function Dashboard({ auth, shopId, shopType, shops, shift }) {
                 console.error("❌ Failed to fetch shops manually:", error);
             }
         };
+
+        // --- SHOP NAME: staff never receive the owner portfolio, so this device
+        // learns its own shop's name here (slips print it at the top) ---
+        if (shop?.id) {
+            syncPortfolioToDexie([shop]);
+            localStorage.setItem("terminal_shop_name", shop.name || "");
+        }
 
         // --- SHOP SYNC LOGIC ---
         // If props have data, sync it. If empty, attempt one manual fetch.
@@ -91,9 +100,11 @@ export default function Dashboard({ auth, shopId, shopType, shops, shift }) {
         switch (userRole) {
             case "admin":
             case "system_staff":
-            case "system_technician":
-            case "system_accountant":
                 return <AdminDashboard auth={auth} />;
+            case "system_technician":
+                return <TechnicianDashboard auth={auth} />;
+            case "system_accountant":
+                return <AccountantDashboard auth={auth} />;
             case "owner":
                 return <OwnerDashboard auth={auth} shops={shops || []} />;
             case "shop_manager":

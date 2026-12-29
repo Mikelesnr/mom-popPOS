@@ -3,6 +3,8 @@
 export const handleSyncError = async (response) => {
     const data = await response.json().catch(() => ({}));
 
+    if (data.error === "device_blacklisted") return data.message;
+
     switch (response.status) {
         case 403:
             return "Shift out of sync. Please re-login.";

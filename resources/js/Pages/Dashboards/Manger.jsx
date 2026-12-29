@@ -10,6 +10,7 @@ import Cashup from "@/Components/Cashup/Cashup";
 import ExpenseManager from "@/Components/Expenses/ExpenseManager";
 import RecipesManager from "@/Components/Stock/RecipesManager";
 import StaffList from "@/Components/Shop/StaffList";
+import DevicesManager from "@/Components/Devices/DevicesManager";
 
 const NAV_ITEMS = [
     { key: "pos", label: "POS Terminal" },
@@ -21,6 +22,7 @@ const NAV_ITEMS = [
     { key: "cashup", label: "Cashup" },
     { key: "expense", label: "Expenses" },
     { key: "staff", label: "Staff" },
+    { key: "devices", label: "Devices" },
     { key: "recipes", label: "Recipes" },
 ];
 
@@ -62,6 +64,7 @@ export default function Manager({ auth }) {
                 {view === "stock-count" && <StockCountWorksheet />}
                 {view === "cashup" && <Cashup />}
                 {view === "expense" && <ExpenseManager />}
+                {view === "devices" && <DevicesManager />}
                 {view === "staff" && (
                     <StaffList
                         authRole={auth.user.role?.value ?? auth.user.role}

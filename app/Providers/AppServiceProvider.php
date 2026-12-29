@@ -126,6 +126,37 @@ class AppServiceProvider extends ServiceProvider
             return in_array($user->role, [UserRole::SYSTEM_STAFF, UserRole::SYSTEM_TECHNICIAN]);
         });
 
+        // Technician console (health, traffic, outages, stolen devices, owner/manager password resets)
+        Gate::define('system-technician', function (User $user) {
+            return in_array($user->role, [
+                UserRole::SYSTEM_TECHNICIAN,
+                UserRole::SYSTEM_ADMIN,
+            ], true);
+        });
+
+        // View shop subscription state on the system dashboard (read-only for system staff/techs)
+        Gate::define('view-system-shops', function (User $user) {
+            return in_array($user->role, [
+                UserRole::SYSTEM_ADMIN,
+                UserRole::SYSTEM_ACCOUNTANT,
+                UserRole::SYSTEM_STAFF,
+                UserRole::SYSTEM_TECHNICIAN,
+            ], true);
+        });
+
+        // Renew or extend shop licenses (only system admin and system accountant)
+        Gate::define('renew-shop-licenses', function (User $user) {
+            return in_array($user->role, [
+                UserRole::SYSTEM_ADMIN,
+                UserRole::SYSTEM_ACCOUNTANT,
+            ], true);
+        });
+
+        // Accountants (and the system admin) work on shop accounts and payments
+        Gate::define('system-accountant', function (User $user) {
+            return in_array($user->role, [UserRole::SYSTEM_ACCOUNTANT, UserRole::SYSTEM_ADMIN], true);
+        });
+
         // Global Platform Accounting Gate (Future-proofed global audits)
         Gate::define('system-audit', function (User $user) {
             if ($user->role === UserRole::SYSTEM_ADMIN)

@@ -163,6 +163,11 @@ class StaffController extends Controller
 
         $authUser = $request->user();
 
+        // Nobody resets their own PIN. A declined new PIN would reveal someone else's.
+        if ($user->id === $authUser->id) {
+            abort(403, 'You cannot reset your own PIN. Ask a manager.');
+        }
+
         if (!in_array($user->shop_id, $authUser->getAccessibleShopIds(), true)) {
             abort(403);
         }
