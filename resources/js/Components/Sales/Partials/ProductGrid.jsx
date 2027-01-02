@@ -47,6 +47,7 @@ export default function ProductGrid({
                 <BottleOptionModal
                     product={selectedProduct}
                     onClose={() => setIsModalOpen(false)}
+                    initialQty={quantity}
                     onSelect={(p, meta, qty) => {
                         addToCart(p, meta, qty);
                         onQuantityUsed();

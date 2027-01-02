@@ -113,15 +113,13 @@ export const syncPortfolioToDexie = async (shops) => {
  * Ensures a user exists in the local Dexie store.
  */
 export const syncUserToDexie = async (user) => {
-    const existing = await db.users.get(user.id);
-    if (!existing) {
-        await db.users.add({
-            id: user.id,
-            name: user.name,
-            role: user.role,
-        });
-        console.log(`✅ User ${user.name} synced to Dexie.`);
-    }
+    // put() also refreshes a cached name, role or shop.
+    await db.users.put({
+        id: user.id,
+        name: user.name,
+        role: user.role,
+        shop_id: user.shop_id ?? null,
+    });
 };
 
 /**

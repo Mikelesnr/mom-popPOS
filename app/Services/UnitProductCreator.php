@@ -38,6 +38,7 @@ class UnitProductCreator
                     'category_id' => $data['category_id'],
                     'unit_id' => $unit->id,
                     'name' => $data['name'],
+                    'barcode' => $data['barcode'] ?? null,
                     'cost_price' => $data['cost_price'],
                     'selling_price' => $data['selling_price'],
                     'is_perishable' => $data['is_perishable'] ?? false,

@@ -1,0 +1,799 @@
+diff --git a/app/Http/Controllers/Stock/StockController.php b/app/Http/Controllers/Stock/StockController.php
+index cadb864..8f769f1 100644
+--- a/app/Http/Controllers/Stock/StockController.php
++++ b/app/Http/Controllers/Stock/StockController.php
+@@ -40,6 +40,21 @@ public function __construct(
+         $this->converter = $converter;
+     }
+ 
++    /**
++     * Barcodes are optional, and unique within a shop when set.
++     */
++    private function barcodeRules(?string $shopId, ?string $ignoreId = null): array
++    {
++        return [
++            'nullable',
++            'string',
++            'max:64',
++            Rule::unique('products', 'barcode')
++                ->where(fn($q) => $q->where('shop_id', $shopId))
++                ->ignore($ignoreId),
++        ];
++    }
++
+     /**
+      * Store a new product using injected services.
+      */
+@@ -50,6 +65,7 @@ public function store(
+         BottleProductCreator $bottleCreator
+     ) {
+         $shopId = Auth::user()->shop_id;
++        $barcodeRules = $this->barcodeRules($shopId);
+ 
+         try {
+             if ($request->boolean('is_bottle')) {
+@@ -60,6 +76,7 @@ public function store(
+                             'string',
+                             Rule::unique('products')->where(fn($q) => $q->where('shop_id', $shopId)),
+                         ],
++                        'barcode' => $barcodeRules,
+                         'category_id' => 'required|uuid|exists:categories,id',
+                         'unit_id' => 'required|uuid|exists:units,id',
+                         'cost_price' => 'required|numeric|min:0',
+@@ -93,6 +110,7 @@ public function store(
+                             'string',
+                             Rule::unique('products')->where(fn($q) => $q->where('shop_id', $shopId)),
+                         ],
++                        'barcode' => $barcodeRules,
+                         'category_id' => 'required|uuid|exists:categories,id',
+                         'unit_id' => 'required|uuid|exists:units,id',
+                         'cost_price' => 'required|numeric|min:0',
+@@ -145,11 +163,13 @@ public function update(
+         BottleProductUpdater $bottleUpdater
+     ) {
+         $product = Product::findOrFail($id);
++        $barcodeRules = $this->barcodeRules($product->shop_id, $product->id);
+ 
+         if ($request->boolean('is_bottle')) {
+             // Bottle-specific validation
+             $validated = $request->validate([
+                 'name' => 'required|string|max:255',
++                'barcode' => $barcodeRules,
+                 'category_id' => 'required|uuid|exists:categories,id',
+                 'unit_id' => 'required|uuid|exists:units,id',
+                 'cost_price' => 'required|numeric|min:0',
+@@ -169,6 +189,7 @@ public function update(
+             // Unit-specific validation
+             $validated = $request->validate([
+                 'name' => 'required|string|max:255',
++                'barcode' => $barcodeRules,
+                 'category_id' => 'required|uuid|exists:categories,id',
+                 'unit_id' => 'required|uuid|exists:units,id',
+                 'cost_price' => 'required|numeric|min:0',
+diff --git a/app/Http/Resources/CategoryMenuResource.php b/app/Http/Resources/CategoryMenuResource.php
+index b526f48..806b7ad 100644
+--- a/app/Http/Resources/CategoryMenuResource.php
++++ b/app/Http/Resources/CategoryMenuResource.php
+@@ -20,6 +20,7 @@ public function toArray(Request $request): array
+                 'category_id' => $p->category_id,
+                 'unit_id' => $p->unit_id,
+                 'name' => $p->name,
++                'barcode' => $p->barcode,
+                 'cost_price' => (float) $p->cost_price,
+                 'selling_price' => (float) $p->selling_price,
+                 'is_perishable' => (bool) $p->is_perishable,
+diff --git a/app/Http/Resources/ProductMenuResource.php b/app/Http/Resources/ProductMenuResource.php
+index dbdba84..6ede57a 100644
+--- a/app/Http/Resources/ProductMenuResource.php
++++ b/app/Http/Resources/ProductMenuResource.php
+@@ -17,6 +17,7 @@ public function toArray(Request $request): array
+             'category_id' => $this->category_id,
+             'unit_id' => $this->unit_id,
+             'name' => $this->name,
++            'barcode' => $this->barcode,
+             'cost_price' => $this->cost_price,
+             'selling_price' => $this->selling_price,
+             'is_perishable' => $this->is_perishable,
+diff --git a/app/Models/Product.php b/app/Models/Product.php
+index 1b2a954..96697f5 100644
+--- a/app/Models/Product.php
++++ b/app/Models/Product.php
+@@ -22,6 +22,7 @@ class Product extends Model
+         'category_id',
+         'unit_id',
+         'name',
++        'barcode',
+         'cost_price',
+         'selling_price',
+         'is_perishable',
+diff --git a/app/Services/BottleProductCreator.php b/app/Services/BottleProductCreator.php
+index cd18b7a..5aabaec 100644
+--- a/app/Services/BottleProductCreator.php
++++ b/app/Services/BottleProductCreator.php
+@@ -32,6 +32,7 @@ public function create(array $data, string $shopId): Product
+                 'category_id' => $data['category_id'],
+                 'unit_id' => $unit->id,
+                 'name' => $data['name'],
++                'barcode' => $data['barcode'] ?? null,
+                 'cost_price' => $data['cost_price'],
+                 'selling_price' => $data['selling_price'],
+                 'is_perishable' => $data['is_perishable'] ?? false,
+diff --git a/app/Services/BottleProductUpdater.php b/app/Services/BottleProductUpdater.php
+index 6a3f888..96675a8 100644
+--- a/app/Services/BottleProductUpdater.php
++++ b/app/Services/BottleProductUpdater.php
+@@ -26,6 +26,8 @@ public function update(Product $product, array $data): Product
+                     'cost_price' => $data['cost_price'],
+                     'selling_price' => $data['selling_price'],
+                     'is_perishable' => $data['is_perishable'] ?? false,
++                    // Only when sent: stock additions update products without it.
++                    ...(array_key_exists('barcode', $data) ? ['barcode' => $data['barcode']] : []),
+                 ]);
+ 
+                 $product->bottle()->updateOrCreate(
+diff --git a/app/Services/ProductUpdater.php b/app/Services/ProductUpdater.php
+index ee3979e..4134b9c 100644
+--- a/app/Services/ProductUpdater.php
++++ b/app/Services/ProductUpdater.php
+@@ -26,6 +26,8 @@ public function update(Product $product, array $data): Product
+                     'cost_price' => $data['cost_price'],
+                     'selling_price' => $data['selling_price'],
+                     'is_perishable' => $data['is_perishable'] ?? false,
++                    // Only when sent: stock additions update products without it.
++                    ...(array_key_exists('barcode', $data) ? ['barcode' => $data['barcode']] : []),
+                 ]);
+ 
+                 // Ensure no orphaned bottle data exists
+diff --git a/app/Services/UnitProductCreator.php b/app/Services/UnitProductCreator.php
+index 671717a..594c996 100644
+--- a/app/Services/UnitProductCreator.php
++++ b/app/Services/UnitProductCreator.php
+@@ -38,6 +38,7 @@ public function create(array $data, string $shopId): Product
+                     'category_id' => $data['category_id'],
+                     'unit_id' => $unit->id,
+                     'name' => $data['name'],
++                    'barcode' => $data['barcode'] ?? null,
+                     'cost_price' => $data['cost_price'],
+                     'selling_price' => $data['selling_price'],
+                     'is_perishable' => $data['is_perishable'] ?? false,
+diff --git a/database/migrations/2027_01_01_000001_add_barcode_to_products.php b/database/migrations/2027_01_01_000001_add_barcode_to_products.php
+new file mode 100644
+index 0000000..4641876
+--- /dev/null
++++ b/database/migrations/2027_01_01_000001_add_barcode_to_products.php
+@@ -0,0 +1,24 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++
++return new class extends Migration {
++    public function up(): void
++    {
++        Schema::table('products', function (Blueprint $table) {
++            // A string keeps leading zeros. Several products may have none.
++            $table->string('barcode', 64)->nullable();
++            $table->unique(['shop_id', 'barcode']);
++        });
++    }
++
++    public function down(): void
++    {
++        Schema::table('products', function (Blueprint $table) {
++            $table->dropUnique(['shop_id', 'barcode']);
++            $table->dropColumn('barcode');
++        });
++    }
++};
+diff --git a/package-lock.json b/package-lock.json
+index e2a6a5c..9efa62d 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -5,6 +5,8 @@
+     "packages": {
+         "": {
+             "dependencies": {
++                "@zxing/browser": "^0.1.5",
++                "@zxing/library": "^0.21.3",
+                 "dexie": "^4.4.4",
+                 "dexie-react-hooks": "^4.4.0",
+                 "lucide-react": "^1.23.0",
+@@ -2618,6 +2620,40 @@
+                 "url": "https://opencollective.com/vitest"
+             }
+         },
++        "node_modules/@zxing/browser": {
++            "version": "0.1.5",
++            "resolved": "https://registry.npmjs.org/@zxing/browser/-/browser-0.1.5.tgz",
++            "integrity": "sha512-4Lmrn/il4+UNb87Gk8h1iWnhj39TASEHpd91CwwSJtY5u+wa0iH9qS0wNLAWbNVYXR66WmT5uiMhZ7oVTrKfxw==",
++            "license": "MIT",
++            "optionalDependencies": {
++                "@zxing/text-encoding": "^0.9.0"
++            },
++            "peerDependencies": {
++                "@zxing/library": "^0.21.0"
++            }
++        },
++        "node_modules/@zxing/library": {
++            "version": "0.21.3",
++            "resolved": "https://registry.npmjs.org/@zxing/library/-/library-0.21.3.tgz",
++            "integrity": "sha512-hZHqFe2JyH/ZxviJZosZjV+2s6EDSY0O24R+FQmlWZBZXP9IqMo7S3nb3+2LBWxodJQkSurdQGnqE7KXqrYgow==",
++            "license": "MIT",
++            "dependencies": {
++                "ts-custom-error": "^3.2.1"
++            },
++            "engines": {
++                "node": ">= 10.4.0"
++            },
++            "optionalDependencies": {
++                "@zxing/text-encoding": "~0.9.0"
++            }
++        },
++        "node_modules/@zxing/text-encoding": {
++            "version": "0.9.0",
++            "resolved": "https://registry.npmjs.org/@zxing/text-encoding/-/text-encoding-0.9.0.tgz",
++            "integrity": "sha512-U/4aVJ2mxI0aDNI8Uq0wEhMgY+u4CNtEb0om3+y3+niDAsoTCOB33UF0sxpzqzdqXLqmvc+vZyAt4O8pPdfkwA==",
++            "license": "(Unlicense OR Apache-2.0)",
++            "optional": true
++        },
+         "node_modules/agent-base": {
+             "version": "6.0.2",
+             "resolved": "https://registry.npmjs.org/agent-base/-/agent-base-6.0.2.tgz",
+@@ -6007,6 +6043,15 @@
+                 "tree-kill": "cli.js"
+             }
+         },
++        "node_modules/ts-custom-error": {
++            "version": "3.3.1",
++            "resolved": "https://registry.npmjs.org/ts-custom-error/-/ts-custom-error-3.3.1.tgz",
++            "integrity": "sha512-5OX1tzOjxWEgsr/YEUWSuPrQ00deKLh6D7OTWcvNHm12/7QPyRh8SYpyWvA4IZv8H/+GQWQEh/kwo95Q9OVW1A==",
++            "license": "MIT",
++            "engines": {
++                "node": ">=14.0.0"
++            }
++        },
+         "node_modules/ts-interface-checker": {
+             "version": "0.1.13",
+             "resolved": "https://registry.npmjs.org/ts-interface-checker/-/ts-interface-checker-0.1.13.tgz",
+@@ -6444,8 +6489,10 @@
+             "version": "2.9.1",
+             "resolved": "https://registry.npmjs.org/yaml/-/yaml-2.9.1.tgz",
+             "integrity": "sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==",
+-            "extraneous": true,
++            "dev": true,
+             "license": "ISC",
++            "optional": true,
++            "peer": true,
+             "bin": {
+                 "yaml": "bin.mjs"
+             },
+diff --git a/package.json b/package.json
+index 485aaac..4e67045 100644
+--- a/package.json
++++ b/package.json
+@@ -32,6 +32,8 @@
+         "vitest": "^5.1.2"
+     },
+     "dependencies": {
++        "@zxing/browser": "^0.1.5",
++        "@zxing/library": "^0.21.3",
+         "dexie": "^4.4.4",
+         "dexie-react-hooks": "^4.4.0",
+         "lucide-react": "^1.23.0",
+diff --git a/resources/js/Components/Sales/Partials/BottleOptionModal.jsx b/resources/js/Components/Sales/Partials/BottleOptionModal.jsx
+index 1f26c02..208580f 100644
+--- a/resources/js/Components/Sales/Partials/BottleOptionModal.jsx
++++ b/resources/js/Components/Sales/Partials/BottleOptionModal.jsx
+@@ -1,8 +1,8 @@
+ import React, { useState } from "react";
+ import { X } from "lucide-react";
+ 
+-export default function BottleOptionModal({ product, onClose, onSelect }) {
+-    const [customQty, setCustomQty] = useState("");
++export default function BottleOptionModal({ product, onClose, onSelect, initialQty = 1 }) {
++    const [customQty, setCustomQty] = useState(initialQty > 1 ? String(initialQty) : "");
+     const [selectedType, setSelectedType] = useState("shot");
+ 
+     const handleSelection = (type, qty = 1) => {
+diff --git a/resources/js/Components/Sales/Partials/ProductGrid.jsx b/resources/js/Components/Sales/Partials/ProductGrid.jsx
+index 91ac7c6..1530fff 100644
+--- a/resources/js/Components/Sales/Partials/ProductGrid.jsx
++++ b/resources/js/Components/Sales/Partials/ProductGrid.jsx
+@@ -47,6 +47,7 @@ export default function ProductGrid({
+                 <BottleOptionModal
+                     product={selectedProduct}
+                     onClose={() => setIsModalOpen(false)}
++                    initialQty={quantity}
+                     onSelect={(p, meta, qty) => {
+                         addToCart(p, meta, qty);
+                         onQuantityUsed();
+diff --git a/resources/js/Components/Sales/TerminalPointOfSale.jsx b/resources/js/Components/Sales/TerminalPointOfSale.jsx
+index 4997040..5c258c4 100644
+--- a/resources/js/Components/Sales/TerminalPointOfSale.jsx
++++ b/resources/js/Components/Sales/TerminalPointOfSale.jsx
+@@ -16,6 +16,11 @@ import {
+     syncInventoryLocal,
+ } from "@/Utils/db";
+ import toast from "react-hot-toast";
++import { ScanLine } from "lucide-react";
++import BottleOptionModal from "./Partials/BottleOptionModal";
++import CameraScanner, { preloadCameraScanner } from "@/Components/Shared/CameraScanner";
++import useBarcodeScanner from "@/Hooks/useBarcodeScanner";
++import { findByBarcode } from "@/Utils/barcode";
+ import { BillTemplate } from "./BillTemplate";
+ import { useDeviceSync } from "@/Components/Devices/DeviceSyncProvider";
+ import { withSyncLock } from "@/Utils/syncLock";
+@@ -32,6 +37,8 @@ export default function TerminalPointOfSale() {
+     const [ticketOpen, setTicketOpen] = useState(false);
+     const [pendingQty, setPendingQty] = useState(1);
+     const [qtyOpen, setQtyOpen] = useState(false);
++    const [cameraOpen, setCameraOpen] = useState(false);
++    const [scannedBottle, setScannedBottle] = useState(null);
+ 
+     const [categories, setCategories] = useState([]);
+     const [shotSizes, setShotSizes] = useState([]);
+@@ -201,7 +208,7 @@ export default function TerminalPointOfSale() {
+         loadTerminalData();
+     }, [shopId, activeCategory]);
+ 
+-    const addToCart = (product, metadata, quantity = 1) => {
++    const addToCart = (product, metadata, quantity = 1, { merge = false } = {}) => {
+         const owner = categories.find((c) =>
+             c.products?.some((p) => p.id === product.id),
+         );
+@@ -218,6 +225,22 @@ export default function TerminalPointOfSale() {
+                     : metadata.type === "double"
+                         ? product.selling_price * 2
+                         : product.selling_price;
++            // Scanning the same item again adds to its line, unless that line
++            // has already been placed on a table.
++            const same = merge && currentCart.find(
++                (i) => i.product_id === product.id && !i.placed && i.metadata?.type === metadata.type,
++            );
++            if (same) {
++                return currentCart.map((i) =>
++                    i === same
++                        ? {
++                              ...i,
++                              quantity: Number(i.quantity) + quantity,
++                              subtotal: i.unit_price * (Number(i.quantity) + quantity),
++                          }
++                        : i,
++                );
++            }
+             return [
+                 ...currentCart,
+                 {
+@@ -239,6 +262,29 @@ export default function TerminalPointOfSale() {
+         setPendingQty(1);
+     };
+ 
++    // A scan behaves like a tap: it uses the Qty multiplier, and products sold
++    // in sizes still ask which size.
++    const handleScan = (code) => {
++        const product = findByBarcode(categories, code);
++        if (!product) {
++            toast.error(`No product has barcode ${code}`);
++            return;
++        }
++        if (product.bottle_specs) {
++            setScannedBottle(product);
++            return;
++        }
++        addToCart(product, { type: "unit" }, pendingQty, { merge: true });
++        toast.success(`${pendingQty} × ${product.name}`, { id: "scan" });
++    };
++
++    useBarcodeScanner(handleScan, !qtyOpen && !showTables && !scannedBottle);
++
++    // Load the camera reader while we are online, so it is there offline.
++    useEffect(() => {
++        preloadCameraScanner();
++    }, []);
++
+     const activeCategoryData = categories.find((c) => c.id === activeCategory);
+     const filteredProducts = activeCategoryData?.products || [];
+     const activeCategoryIndex = categories.findIndex(
+@@ -307,6 +353,14 @@ export default function TerminalPointOfSale() {
+                         isSyncing={isSyncing}
+                     />
+                 </div>
++                <button
++                    type="button"
++                    onClick={() => setCameraOpen(true)}
++                    aria-label="Scan with camera"
++                    className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl bg-slate-800 text-slate-100"
++                >
++                    <ScanLine className="h-6 w-6" aria-hidden="true" />
++                </button>
+                 {isWide && (
+                     <QtyButton qty={pendingQty} onClick={() => setQtyOpen(true)} />
+                 )}
+@@ -407,6 +461,19 @@ export default function TerminalPointOfSale() {
+             </div>
+             )}
+ 
++            {cameraOpen && (
++                <CameraScanner onScan={handleScan} onClose={() => setCameraOpen(false)} />
++            )}
++
++            {scannedBottle && (
++                <BottleOptionModal
++                    product={scannedBottle}
++                    initialQty={pendingQty}
++                    onClose={() => setScannedBottle(null)}
++                    onSelect={addToCart}
++                />
++            )}
++
+             {/* Quantity keypad: sets how many the next product adds */}
+             {qtyOpen && (
+                 <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">
+diff --git a/resources/js/Components/Shared/CameraScanner.jsx b/resources/js/Components/Shared/CameraScanner.jsx
+new file mode 100644
+index 0000000..89f3f7d
+--- /dev/null
++++ b/resources/js/Components/Shared/CameraScanner.jsx
+@@ -0,0 +1,58 @@
++import React, { useEffect, useRef, useState } from "react";
++
++const load = () => import("@zxing/browser");
++export const preloadCameraScanner = () => {
++    if (navigator.mediaDevices) load().catch(() => {});
++};
++
++/** Full screen camera reader. Stays open so several items can be scanned. */
++export default function CameraScanner({ onScan, onClose }) {
++    const video = useRef(null);
++    const handler = useRef(onScan);
++    handler.current = onScan;
++    const [error, setError] = useState("");
++
++    useEffect(() => {
++        let controls;
++        let closed = false;
++        let last = { code: null, time: 0 };
++
++        load()
++            .then(({ BrowserMultiFormatReader }) =>
++                new BrowserMultiFormatReader().decodeFromConstraints(
++                    { video: { facingMode: "environment" } },
++                    video.current,
++                    (result) => {
++                        if (!result || closed) return;
++                        const code = result.getText();
++                        const now = Date.now();
++                        // The same item must leave the view before it counts again.
++                        const repeat = code === last.code && now - last.time < 1500;
++                        last = { code, time: now };
++                        if (!repeat) handler.current(code);
++                    },
++                ),
++            )
++            .then((c) => (closed ? c.stop() : (controls = c)))
++            .catch(() => setError("Could not start the camera. Check that camera access is allowed."));
++
++        return () => {
++            closed = true;
++            controls?.stop();
++        };
++    }, []);
++
++    return (
++        <div className="fixed inset-0 z-[90] flex flex-col items-center justify-center gap-4 bg-black p-4">
++            <video ref={video} muted playsInline className="max-h-[70dvh] w-full max-w-md rounded-xl" />
++            <p className="text-center text-sm text-white">{error || "Point the camera at a barcode"}</p>
++            <button
++                type="button"
++                onClick={onClose}
++                className="min-h-[48px] w-full max-w-md rounded-xl bg-white font-bold text-slate-900"
++            >
++                Done
++            </button>
++        </div>
++    );
++}
+diff --git a/resources/js/Components/Stock/BarcodeField.jsx b/resources/js/Components/Stock/BarcodeField.jsx
+new file mode 100644
+index 0000000..73c1660
+--- /dev/null
++++ b/resources/js/Components/Stock/BarcodeField.jsx
+@@ -0,0 +1,43 @@
++import React, { useState } from "react";
++import { ScanLine } from "lucide-react";
++import CameraScanner from "@/Components/Shared/CameraScanner";
++
++/** Optional barcode input: type it, use a connected scanner, or the camera. */
++export default function BarcodeField({ value, onChange, error }) {
++    const [camera, setCamera] = useState(false);
++
++    return (
++        <div>
++            <div className="flex gap-2">
++                <input
++                    value={value}
++                    onChange={(e) => onChange(e.target.value)}
++                    // Scanners end with Enter, which must not submit the form.
++                    onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
++                    placeholder="Barcode (optional)"
++                    aria-label="Barcode (optional)"
++                    maxLength={64}
++                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900"
++                />
++                <button
++                    type="button"
++                    onClick={() => setCamera(true)}
++                    aria-label="Scan barcode with camera"
++                    className="rounded-lg border border-gray-300 px-3 text-blue-600"
++                >
++                    <ScanLine className="h-5 w-5" aria-hidden="true" />
++                </button>
++            </div>
++            {error && <p className="text-sm text-red-600">{error}</p>}
++            {camera && (
++                <CameraScanner
++                    onScan={(code) => {
++                        onChange(code);
++                        setCamera(false);
++                    }}
++                    onClose={() => setCamera(false)}
++                />
++            )}
++        </div>
++    );
++}
+diff --git a/resources/js/Components/Stock/EditProductForm.jsx b/resources/js/Components/Stock/EditProductForm.jsx
+index 14b413d..9889ca3 100644
+--- a/resources/js/Components/Stock/EditProductForm.jsx
++++ b/resources/js/Components/Stock/EditProductForm.jsx
+@@ -3,7 +3,8 @@ import React, { useState } from "react";
+ import { useForm, usePage } from "@inertiajs/react";
+ import { useLiveQuery } from "dexie-react-hooks";
+ import toast from "react-hot-toast";
+-import { getCatalogLocal, db, syncInventoryLocal } from "@/Utils/db";
++import BarcodeField from "@/Components/Stock/BarcodeField";
++import { getCatalogLocal, db, syncInventoryLocal, saveCatalogLocal } from "@/Utils/db";
+ import {
+     Package,
+     Save,
+@@ -41,6 +42,7 @@ export default function EditProductForm() {
+     const { data, setData, put, processing, errors, reset } = useForm({
+         id: "",
+         name: "",
++        barcode: "",
+         category_id: "",
+         unit_id: "",
+         cost_price: "",
+@@ -66,6 +68,7 @@ export default function EditProductForm() {
+         setData({
+             id: product.id || "", // Ensure the ID is set in the form data
+             name: product.name || "",
++            barcode: product.barcode || "",
+             category_id: product.category_id || activeCategory || "",
+             unit_id: product.unit_id || product.unit?.id || "",
+             cost_price: product.cost_price ?? "",
+@@ -400,6 +403,11 @@ export default function EditProductForm() {
+                                 const shopId = auth?.user?.shop_id;
+                                 if (shopId) {
+                                     await syncInventoryLocal(shopId);
++                                    const res = await fetch("/inventory/sync-catalog");
++                                    if (res.ok) {
++                                        const { menu, shot_sizes } = await res.json();
++                                        await saveCatalogLocal(shopId, { menu, shot_sizes });
++                                    }
+                                 }
+                             },
+                             onError: () => {
+@@ -455,6 +463,12 @@ export default function EditProductForm() {
+                                 {/* Category (Helper Component) */}
+                                 {renderCategorySelector()}
+ 
++                                <BarcodeField
++                                    value={data.barcode}
++                                    onChange={(v) => setData("barcode", v)}
++                                    error={errors.barcode}
++                                />
++
+                                 {/* Unit Selector (Helper Component) */}
+                                 {renderUnitSelector()}
+ 
+diff --git a/resources/js/Components/Stock/ProductForm.jsx b/resources/js/Components/Stock/ProductForm.jsx
+index 73e2a10..62d0507 100644
+--- a/resources/js/Components/Stock/ProductForm.jsx
++++ b/resources/js/Components/Stock/ProductForm.jsx
+@@ -3,6 +3,7 @@ import { useForm } from "@inertiajs/react";
+ import { useLiveQuery } from "dexie-react-hooks";
+ import { db } from "@/Utils/db";
+ import toast from "react-hot-toast";
++import BarcodeField from "@/Components/Stock/BarcodeField";
+ import {
+     Package,
+     Scale,
+@@ -42,6 +43,7 @@ export default function ProductForm() {
+ 
+     const { data, setData, post, processing, errors, reset } = useForm({
+         name: "",
++        barcode: "",
+         category_id: "",
+         unit_id: "",
+         cost_price: "",
+@@ -131,6 +133,12 @@ export default function ProductForm() {
+                         )}
+                     </div>
+ 
++                    <BarcodeField
++                        value={data.barcode}
++                        onChange={(v) => setData("barcode", v)}
++                        error={errors.barcode}
++                    />
++
+                     {/* Unit Selector */}
+                     <div className="relative">
+                         <Ruler className="absolute left-3 top-2.5 text-gray-400 w-5 h-5" />
+diff --git a/resources/js/Hooks/useBarcodeScanner.js b/resources/js/Hooks/useBarcodeScanner.js
+new file mode 100644
+index 0000000..4c4c019
+--- /dev/null
++++ b/resources/js/Hooks/useBarcodeScanner.js
+@@ -0,0 +1,26 @@
++import { useEffect, useRef } from "react";
++import { createScanReader } from "@/Utils/barcode";
++
++/** Calls onScan(code) when a connected barcode scanner reads something. */
++export default function useBarcodeScanner(onScan, enabled = true) {
++    const handler = useRef(onScan);
++    handler.current = onScan;
++
++    useEffect(() => {
++        if (!enabled) return;
++        const read = createScanReader();
++        const onKeyDown = (e) => {
++            if (e.ctrlKey || e.metaKey || e.altKey) return;
++            // Leave typing in form fields alone.
++            if (e.target?.closest?.("input, textarea, select")) return;
++            const code = read(e.key, e.timeStamp);
++            if (!code) return;
++            // Otherwise Enter would also "click" whichever button has focus.
++            e.preventDefault();
++            e.stopPropagation();
++            handler.current(code);
++        };
++        window.addEventListener("keydown", onKeyDown, true);
++        return () => window.removeEventListener("keydown", onKeyDown, true);
++    }, [enabled]);
++}
+diff --git a/resources/js/Utils/barcode.js b/resources/js/Utils/barcode.js
+new file mode 100644
+index 0000000..12982fc
+--- /dev/null
++++ b/resources/js/Utils/barcode.js
+@@ -0,0 +1,34 @@
++/**
++ * Find the product with this barcode in the cached menu. Works offline.
++ * A 12 digit UPC and its 13 digit form with a leading 0 are the same item.
++ */
++export function findByBarcode(categories, code) {
++    const normalise = (v) => String(v ?? "").trim().replace(/^0(?=\d{12}$)/, "");
++    const wanted = normalise(code);
++    if (!wanted) return null;
++    for (const category of categories || []) {
++        const match = category.products?.find((p) => normalise(p.barcode) === wanted);
++        if (match) return match;
++    }
++    return null;
++}
++
++/**
++ * USB and Bluetooth scanners type like a very fast keyboard and end with Enter.
++ * Feed every keydown in; returns the code when a scan finishes, otherwise null.
++ */
++export function createScanReader({ maxGapMs = 80, minLength = 4 } = {}) {
++    let buffer = "";
++    let last = 0;
++    return (key, time) => {
++        if (time - last > maxGapMs) buffer = "";
++        last = time;
++        if (key === "Enter") {
++            const code = buffer;
++            buffer = "";
++            return code.length >= minLength ? code : null;
++        }
++        if (key.length === 1) buffer += key;
++        return null;
++    };
++}
+diff --git a/tests/Feature/Stock/StockAndWasteTest.php b/tests/Feature/Stock/StockAndWasteTest.php
+index fd3bf08..60cf215 100644
+--- a/tests/Feature/Stock/StockAndWasteTest.php
++++ b/tests/Feature/Stock/StockAndWasteTest.php
+@@ -294,4 +294,31 @@ public function test_inventory_units_index_and_destroy_endpoints(): void
+ 
+         $this->assertDatabaseMissing('units', ['id' => $tempUnit->id]);
+     }
++
++    public function test_barcode_is_optional_unique_per_shop_and_kept_on_stock_adds(): void
++    {
++        $f = $this->fixture();
++        $base = [
++            'category_id' => $f['cat']->id,
++            'unit_id' => $f['packUnit']->id,
++            'cost_price' => 18,
++            'selling_price' => 2.5,
++            'is_bottle' => false,
++        ];
++
++        $this->actingAs($f['manager']);
++        $this->post('/stock/create-product', ['name' => 'Loose A', 'barcode' => ''] + $base);
++        $this->post('/stock/create-product', ['name' => 'Loose B'] + $base);
++        $this->post('/stock/create-product', ['name' => 'Cola', 'barcode' => '0012345'] + $base);
++        $this->post('/stock/create-product', ['name' => 'Copy', 'barcode' => '0012345'] + $base)
++            ->assertSessionHasErrors('barcode');
++
++        $this->assertSame(3, Product::count());
++        $cola = Product::where('name', 'Cola')->firstOrFail();
++
++        $this->putJson('/stock/add-stock', [
++            'updates' => [['product_id' => $cola->id, 'added_quantity' => 1]],
++        ])->assertOk();
++        $this->assertSame('0012345', $cola->fresh()->barcode);
++    }
+ }
+diff --git a/tests/js/ui/barcode.test.jsx b/tests/js/ui/barcode.test.jsx
+new file mode 100644
+index 0000000..050b40a
+--- /dev/null
++++ b/tests/js/ui/barcode.test.jsx
+@@ -0,0 +1,26 @@
++import { findByBarcode, createScanReader } from "@/Utils/barcode";
++
++const menu = [{ products: [{ id: "p1", barcode: "0012345678905" }, { id: "p2" }] }];
++
++const type = (read, keys, gap) => {
++    let time = 1000;
++    return keys.map((k) => read(k, (time += gap))).pop();
++};
++
++describe("barcode lookup", () => {
++    it("matches a UPC with or without its leading zero", () => {
++        expect(findByBarcode(menu, "012345678905").id).toBe("p1");
++    });
++    it("never matches products without a barcode", () => {
++        expect(findByBarcode(menu, "")).toBeNull();
++    });
++});
++
++describe("connected scanner", () => {
++    it("reads a fast burst ending in Enter", () => {
++        expect(type(createScanReader(), [..."6001234", "Enter"], 10)).toBe("6001234");
++    });
++    it("ignores typing at human speed", () => {
++        expect(type(createScanReader(), [..."6001234", "Enter"], 200)).toBeNull();
++    });
++});
+diff --git a/tests/js/ui/tillFlow.test.jsx b/tests/js/ui/tillFlow.test.jsx
+index 312d255..6a6ee2d 100644
+--- a/tests/js/ui/tillFlow.test.jsx
++++ b/tests/js/ui/tillFlow.test.jsx
+@@ -172,3 +172,21 @@ describe("tablet and larger", () => {
+         expect(screen.getAllByText("Loaded Chips").length).toBe(1);
+     });
+ });
++
++describe("barcode scanner", () => {
++    it("uses the Qty multiplier once, then adds one to the same line", async () => {
++        catalog.menu[0].products[0].barcode = "6001234";
++        till();
++        await screen.findByText("Castle Lager");
++        fireEvent.click(screen.getByLabelText(/Quantity 1\. Tap to set how many/));
++        fireEvent.click(screen.getByText("4", { selector: "button, [role=button]" }));
++        fireEvent.click(screen.getByText("OK"));
++        await screen.findByLabelText(/Quantity 4\./);
++
++        const scan = () => [..."6001234", "Enter"].forEach((key) => fireEvent.keyDown(document.body, { key }));
++        act(() => scan());
++        await waitFor(() => expect(screen.getByText(/4 items/)).toBeTruthy());
++        act(() => scan());
++        await waitFor(() => expect(screen.getByText(/5 items/)).toBeTruthy());
++    });
++});

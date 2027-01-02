@@ -3,7 +3,8 @@ import React, { useState } from "react";
 import { useForm, usePage } from "@inertiajs/react";
 import { useLiveQuery } from "dexie-react-hooks";
 import toast from "react-hot-toast";
-import { getCatalogLocal, db, syncInventoryLocal } from "@/Utils/db";
+import BarcodeField from "@/Components/Stock/BarcodeField";
+import { getCatalogLocal, db, syncInventoryLocal, saveCatalogLocal } from "@/Utils/db";
 import {
     Package,
     Save,
@@ -41,6 +42,7 @@ export default function EditProductForm() {
     const { data, setData, put, processing, errors, reset } = useForm({
         id: "",
         name: "",
+        barcode: "",
         category_id: "",
         unit_id: "",
         cost_price: "",
@@ -66,6 +68,7 @@ export default function EditProductForm() {
         setData({
             id: product.id || "", // Ensure the ID is set in the form data
             name: product.name || "",
+            barcode: product.barcode || "",
             category_id: product.category_id || activeCategory || "",
             unit_id: product.unit_id || product.unit?.id || "",
             cost_price: product.cost_price ?? "",
@@ -400,6 +403,11 @@ export default function EditProductForm() {
                                 const shopId = auth?.user?.shop_id;
                                 if (shopId) {
                                     await syncInventoryLocal(shopId);
+                                    const res = await fetch("/inventory/sync-catalog");
+                                    if (res.ok) {
+                                        const { menu, shot_sizes } = await res.json();
+                                        await saveCatalogLocal(shopId, { menu, shot_sizes });
+                                    }
                                 }
                             },
                             onError: () => {
@@ -454,6 +462,12 @@ export default function EditProductForm() {
 
                                 {/* Category (Helper Component) */}
                                 {renderCategorySelector()}
+
+                                <BarcodeField
+                                    value={data.barcode}
+                                    onChange={(v) => setData("barcode", v)}
+                                    error={errors.barcode}
+                                />
 
                                 {/* Unit Selector (Helper Component) */}
                                 {renderUnitSelector()}

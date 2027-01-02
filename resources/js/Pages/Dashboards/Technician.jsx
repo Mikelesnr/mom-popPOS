@@ -57,18 +57,19 @@ export default function Technician({ auth }) {
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState("");
     const [autoRefresh, setAutoRefresh] = useState(true);
+    const [errorsPage, setErrorsPage] = useState(1);
 
     const [openedShop, setOpenedShop] = useState(null);
     const [loadingShop, setLoadingShop] = useState(false);
     const [busyKey, setBusyKey] = useState(null);
 
     const fetchOverview = useCallback(
-        async (q = search) => {
+        async (q = search, page = errorsPage) => {
             setLoading(true);
             try {
-                const { data } = await axios.get(route("technician.overview"), {
-                    params: q.trim() ? { q: q.trim() } : {},
-                });
+                const params = { errors_page: page };
+                if (q.trim()) params.q = q.trim();
+                const { data } = await axios.get(route("technician.overview"), { params });
                 setOverview(data);
             } catch (err) {
                 toast.error(err?.response?.data?.message || "Could not load system telemetry.");
@@ -76,7 +77,7 @@ export default function Technician({ auth }) {
                 setLoading(false);
             }
         },
-        [search],
+        [search, errorsPage],
     );
 
     useEffect(() => {
@@ -455,7 +456,7 @@ export default function Technician({ auth }) {
                 </h2>
                 {(!traffic?.recent_errors?.length &&
                     !health?.queue?.recent_failed?.length &&
-                    !overview?.recent_log_errors?.length) ? (
+                    !overview?.recent_log_errors?.total) ? (
                     <p className="text-sm text-emerald-700 flex items-center gap-1.5">
                         <ShieldCheck className="h-4 w-4" />
                         No 5xx incidents, failed jobs, or recent server log errors detected.
@@ -481,7 +482,7 @@ export default function Technician({ auth }) {
                             </div>
                         )}
                         {(health?.queue?.recent_failed?.length > 0 ||
-                            overview?.recent_log_errors?.length > 0) && (
+                            overview?.recent_log_errors?.total > 0) && (
                             <div className="space-y-1.5">
                                 <p className="text-xs font-semibold text-amber-800">
                                     Failed jobs & log errors
@@ -495,15 +496,46 @@ export default function Technician({ auth }) {
                                             [Job {j.queue}] {j.summary} ({j.failed_at})
                                         </li>
                                     ))}
-                                    {(overview?.recent_log_errors || []).slice(0, 5).map((l, i) => (
+                                    {(overview?.recent_log_errors?.data || []).map((l, i) => (
                                         <li
                                             key={`${l.at}-${i}`}
                                             className="rounded bg-stone-100 px-2.5 py-1.5 text-stone-800"
                                         >
-                                            [{l.level}] {l.message}
+                                            <span className="text-stone-500">{l.at}</span> [{l.level}] {l.message}
                                         </li>
                                     ))}
                                 </ul>
+                                {overview?.recent_log_errors?.total > 0 && (
+                                    <div className="flex items-center justify-between pt-1 text-xs text-stone-600">
+                                        <button
+                                            type="button"
+                                            disabled={errorsPage <= 1}
+                                            onClick={() => {
+                                                const next = Math.max(1, errorsPage - 1);
+                                                setErrorsPage(next);
+                                                fetchOverview(search, next);
+                                            }}
+                                            className="rounded border border-stone-300 px-2.5 py-1 disabled:opacity-40"
+                                        >
+                                            Newer
+                                        </button>
+                                        <span>
+                                            Page {overview.recent_log_errors.page} of {overview.recent_log_errors.last_page} ({overview.recent_log_errors.total} errors)
+                                        </span>
+                                        <button
+                                            type="button"
+                                            disabled={errorsPage >= overview.recent_log_errors.last_page}
+                                            onClick={() => {
+                                                const next = errorsPage + 1;
+                                                setErrorsPage(next);
+                                                fetchOverview(search, next);
+                                            }}
+                                            className="rounded border border-stone-300 px-2.5 py-1 disabled:opacity-40"
+                                        >
+                                            Older
+                                        </button>
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>

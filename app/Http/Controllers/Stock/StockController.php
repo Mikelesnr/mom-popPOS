@@ -41,6 +41,21 @@ class StockController extends Controller
     }
 
     /**
+     * Barcodes are optional, and unique within a shop when set.
+     */
+    private function barcodeRules(?string $shopId, ?string $ignoreId = null): array
+    {
+        return [
+            'nullable',
+            'string',
+            'max:64',
+            Rule::unique('products', 'barcode')
+                ->where(fn($q) => $q->where('shop_id', $shopId))
+                ->ignore($ignoreId),
+        ];
+    }
+
+    /**
      * Store a new product using injected services.
      */
 
@@ -50,6 +65,7 @@ class StockController extends Controller
         BottleProductCreator $bottleCreator
     ) {
         $shopId = Auth::user()->shop_id;
+        $barcodeRules = $this->barcodeRules($shopId);
 
         try {
             if ($request->boolean('is_bottle')) {
@@ -60,6 +76,7 @@ class StockController extends Controller
                             'string',
                             Rule::unique('products')->where(fn($q) => $q->where('shop_id', $shopId)),
                         ],
+                        'barcode' => $barcodeRules,
                         'category_id' => 'required|uuid|exists:categories,id',
                         'unit_id' => 'required|uuid|exists:units,id',
                         'cost_price' => 'required|numeric|min:0',
@@ -93,6 +110,7 @@ class StockController extends Controller
                             'string',
                             Rule::unique('products')->where(fn($q) => $q->where('shop_id', $shopId)),
                         ],
+                        'barcode' => $barcodeRules,
                         'category_id' => 'required|uuid|exists:categories,id',
                         'unit_id' => 'required|uuid|exists:units,id',
                         'cost_price' => 'required|numeric|min:0',
@@ -145,11 +163,13 @@ class StockController extends Controller
         BottleProductUpdater $bottleUpdater
     ) {
         $product = Product::findOrFail($id);
+        $barcodeRules = $this->barcodeRules($product->shop_id, $product->id);
 
         if ($request->boolean('is_bottle')) {
             // Bottle-specific validation
             $validated = $request->validate([
                 'name' => 'required|string|max:255',
+                'barcode' => $barcodeRules,
                 'category_id' => 'required|uuid|exists:categories,id',
                 'unit_id' => 'required|uuid|exists:units,id',
                 'cost_price' => 'required|numeric|min:0',
@@ -169,6 +189,7 @@ class StockController extends Controller
             // Unit-specific validation
             $validated = $request->validate([
                 'name' => 'required|string|max:255',
+                'barcode' => $barcodeRules,
                 'category_id' => 'required|uuid|exists:categories,id',
                 'unit_id' => 'required|uuid|exists:units,id',
                 'cost_price' => 'required|numeric|min:0',
