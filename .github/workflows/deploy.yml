@@ -58,6 +58,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 20m
           script: |
             set -e
 
@@ -67,14 +68,16 @@ jobs:
               cd /var/www/mom-popPOS
             else
               cd /var/www/mom-popPOS
-              echo "==> Pulling latest main branch"
-              git pull origin main
+              echo "==> Updating to latest main branch"
+              git fetch origin main
+              git reset --hard origin/main
             fi
 
             echo "==> Installing PHP dependencies"
             composer install --no-dev --optimize-autoloader --no-interaction
 
             echo "==> Installing and building React/Inertia assets"
+            export NODE_OPTIONS="--max-old-space-size=1536"
             npm ci --no-audit --no-fund
             npm run build
 
