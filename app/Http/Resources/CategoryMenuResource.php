@@ -20,6 +20,7 @@ class CategoryMenuResource extends JsonResource
                 'category_id' => $p->category_id,
                 'unit_id' => $p->unit_id,
                 'name' => $p->name,
+                'barcode' => $p->barcode,
                 'cost_price' => (float) $p->cost_price,
                 'selling_price' => (float) $p->selling_price,
                 'is_perishable' => (bool) $p->is_perishable,

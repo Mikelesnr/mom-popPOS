@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 import { X } from "lucide-react";
 
-export default function BottleOptionModal({ product, onClose, onSelect }) {
-    const [customQty, setCustomQty] = useState("");
+export default function BottleOptionModal({ product, onClose, onSelect, initialQty = 1 }) {
+    const [customQty, setCustomQty] = useState(initialQty > 1 ? String(initialQty) : "");
     const [selectedType, setSelectedType] = useState("shot");
 
     const handleSelection = (type, qty = 1) => {

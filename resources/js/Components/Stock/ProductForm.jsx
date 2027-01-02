@@ -3,6 +3,7 @@ import { useForm } from "@inertiajs/react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/Utils/db";
 import toast from "react-hot-toast";
+import BarcodeField from "@/Components/Stock/BarcodeField";
 import {
     Package,
     Scale,
@@ -42,6 +43,7 @@ export default function ProductForm() {
 
     const { data, setData, post, processing, errors, reset } = useForm({
         name: "",
+        barcode: "",
         category_id: "",
         unit_id: "",
         cost_price: "",
@@ -130,6 +132,12 @@ export default function ProductForm() {
                             </p>
                         )}
                     </div>
+
+                    <BarcodeField
+                        value={data.barcode}
+                        onChange={(v) => setData("barcode", v)}
+                        error={errors.barcode}
+                    />
 
                     {/* Unit Selector */}
                     <div className="relative">
