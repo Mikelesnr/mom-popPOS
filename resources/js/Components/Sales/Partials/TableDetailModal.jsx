@@ -4,6 +4,7 @@ import { db } from "@/Utils/db";
 import { usePage } from "@inertiajs/react";
 import CustomDropdown from "@/Components/Shared/CustomDropdown";
 import MoveTableItems from "./MoveTableItems";
+import { tableStaff } from "@/Utils/staff";
 
 export default function TableDetailModal({ table, onClose }) {
     const [view, setView] = useState("actions"); // "actions", "transfer", "move", "confirm"
@@ -32,11 +33,10 @@ export default function TableDetailModal({ table, onClose }) {
         onClose();
     };
 
-    const userOptions =
-        users?.map((u) => ({
-            value: u.id,
-            label: `${u.name} (${u.role})`,
-        })) || [];
+    const userOptions = tableStaff(users, table.shop_id).map((u) => ({
+        value: u.id,
+        label: `${u.name} (${u.role})`,
+    }));
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">

@@ -172,3 +172,21 @@ describe("tablet and larger", () => {
         expect(screen.getAllByText("Loaded Chips").length).toBe(1);
     });
 });
+
+describe("barcode scanner", () => {
+    it("uses the Qty multiplier once, then adds one to the same line", async () => {
+        catalog.menu[0].products[0].barcode = "6001234";
+        till();
+        await screen.findByText("Castle Lager");
+        fireEvent.click(screen.getByLabelText(/Quantity 1\. Tap to set how many/));
+        fireEvent.click(screen.getByText("4", { selector: "button, [role=button]" }));
+        fireEvent.click(screen.getByText("OK"));
+        await screen.findByLabelText(/Quantity 4\./);
+
+        const scan = () => [..."6001234", "Enter"].forEach((key) => fireEvent.keyDown(document.body, { key }));
+        act(() => scan());
+        await waitFor(() => expect(screen.getByText(/4 items/)).toBeTruthy());
+        act(() => scan());
+        await waitFor(() => expect(screen.getByText(/5 items/)).toBeTruthy());
+    });
+});
