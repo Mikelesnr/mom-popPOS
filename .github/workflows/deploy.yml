@@ -75,7 +75,7 @@ jobs:
             composer install --no-dev --optimize-autoloader --no-interaction
 
             echo "==> Installing and building React/Inertia assets"
-            npm install --no-audit --no-fund
+            npm ci --no-audit --no-fund
             npm run build
 
             echo "==> Running database migrations"
