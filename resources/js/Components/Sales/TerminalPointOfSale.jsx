@@ -16,6 +16,11 @@ import {
     syncInventoryLocal,
 } from "@/Utils/db";
 import toast from "react-hot-toast";
+import { ScanLine } from "lucide-react";
+import BottleOptionModal from "./Partials/BottleOptionModal";
+import CameraScanner, { preloadCameraScanner } from "@/Components/Shared/CameraScanner";
+import useBarcodeScanner from "@/Hooks/useBarcodeScanner";
+import { findByBarcode } from "@/Utils/barcode";
 import { BillTemplate } from "./BillTemplate";
 import { useDeviceSync } from "@/Components/Devices/DeviceSyncProvider";
 import { withSyncLock } from "@/Utils/syncLock";
@@ -32,6 +37,8 @@ export default function TerminalPointOfSale() {
     const [ticketOpen, setTicketOpen] = useState(false);
     const [pendingQty, setPendingQty] = useState(1);
     const [qtyOpen, setQtyOpen] = useState(false);
+    const [cameraOpen, setCameraOpen] = useState(false);
+    const [scannedBottle, setScannedBottle] = useState(null);
 
     const [categories, setCategories] = useState([]);
     const [shotSizes, setShotSizes] = useState([]);
@@ -201,7 +208,7 @@ export default function TerminalPointOfSale() {
         loadTerminalData();
     }, [shopId, activeCategory]);
 
-    const addToCart = (product, metadata, quantity = 1) => {
+    const addToCart = (product, metadata, quantity = 1, { merge = false } = {}) => {
         const owner = categories.find((c) =>
             c.products?.some((p) => p.id === product.id),
         );
@@ -218,6 +225,22 @@ export default function TerminalPointOfSale() {
                     : metadata.type === "double"
                         ? product.selling_price * 2
                         : product.selling_price;
+            // Scanning the same item again adds to its line, unless that line
+            // has already been placed on a table.
+            const same = merge && currentCart.find(
+                (i) => i.product_id === product.id && !i.placed && i.metadata?.type === metadata.type,
+            );
+            if (same) {
+                return currentCart.map((i) =>
+                    i === same
+                        ? {
+                              ...i,
+                              quantity: Number(i.quantity) + quantity,
+                              subtotal: i.unit_price * (Number(i.quantity) + quantity),
+                          }
+                        : i,
+                );
+            }
             return [
                 ...currentCart,
                 {
@@ -238,6 +261,29 @@ export default function TerminalPointOfSale() {
         });
         setPendingQty(1);
     };
+
+    // A scan behaves like a tap: it uses the Qty multiplier, and products sold
+    // in sizes still ask which size.
+    const handleScan = (code) => {
+        const product = findByBarcode(categories, code);
+        if (!product) {
+            toast.error(`No product has barcode ${code}`);
+            return;
+        }
+        if (product.bottle_specs) {
+            setScannedBottle(product);
+            return;
+        }
+        addToCart(product, { type: "unit" }, pendingQty, { merge: true });
+        toast.success(`${pendingQty} × ${product.name}`, { id: "scan" });
+    };
+
+    useBarcodeScanner(handleScan, !qtyOpen && !showTables && !scannedBottle);
+
+    // Load the camera reader while we are online, so it is there offline.
+    useEffect(() => {
+        preloadCameraScanner();
+    }, []);
 
     const activeCategoryData = categories.find((c) => c.id === activeCategory);
     const filteredProducts = activeCategoryData?.products || [];
@@ -307,6 +353,14 @@ export default function TerminalPointOfSale() {
                         isSyncing={isSyncing}
                     />
                 </div>
+                <button
+                    type="button"
+                    onClick={() => setCameraOpen(true)}
+                    aria-label="Scan with camera"
+                    className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl bg-slate-800 text-slate-100"
+                >
+                    <ScanLine className="h-6 w-6" aria-hidden="true" />
+                </button>
                 {isWide && (
                     <QtyButton qty={pendingQty} onClick={() => setQtyOpen(true)} />
                 )}
@@ -405,6 +459,19 @@ export default function TerminalPointOfSale() {
                     </button>
                 </div>
             </div>
+            )}
+
+            {cameraOpen && (
+                <CameraScanner onScan={handleScan} onClose={() => setCameraOpen(false)} />
+            )}
+
+            {scannedBottle && (
+                <BottleOptionModal
+                    product={scannedBottle}
+                    initialQty={pendingQty}
+                    onClose={() => setScannedBottle(null)}
+                    onSelect={addToCart}
+                />
             )}
 
             {/* Quantity keypad: sets how many the next product adds */}

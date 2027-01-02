@@ -17,6 +17,7 @@ class ProductMenuResource extends JsonResource
             'category_id' => $this->category_id,
             'unit_id' => $this->unit_id,
             'name' => $this->name,
+            'barcode' => $this->barcode,
             'cost_price' => $this->cost_price,
             'selling_price' => $this->selling_price,
             'is_perishable' => $this->is_perishable,

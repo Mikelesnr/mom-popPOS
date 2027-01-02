@@ -294,4 +294,47 @@ class StockAndWasteTest extends TestCase
 
         $this->assertDatabaseMissing('units', ['id' => $tempUnit->id]);
     }
+
+    public function test_barcode_is_optional_unique_per_shop_and_kept_on_stock_adds(): void
+    {
+        $f = $this->fixture();
+        $base = [
+            'category_id' => $f['cat']->id,
+            'unit_id' => $f['packUnit']->id,
+            'cost_price' => 18,
+            'selling_price' => 2.5,
+            'is_bottle' => false,
+        ];
+
+        $this->actingAs($f['manager']);
+        $this->post('/stock/create-product', ['name' => 'Loose A', 'barcode' => ''] + $base);
+        $this->post('/stock/create-product', ['name' => 'Loose B'] + $base);
+        $this->post('/stock/create-product', ['name' => 'Cola', 'barcode' => '0012345'] + $base);
+        $this->post('/stock/create-product', ['name' => 'Copy', 'barcode' => '0012345'] + $base)
+            ->assertSessionHasErrors('barcode');
+
+        $this->assertSame(3, Product::count());
+        $cola = Product::where('name', 'Cola')->firstOrFail();
+
+        $this->putJson('/stock/add-stock', [
+            'updates' => [['product_id' => $cola->id, 'added_quantity' => 1]],
+        ])->assertOk();
+        $this->assertSame('0012345', $cola->fresh()->barcode);
+    }
+
+    public function test_editing_a_product_from_the_dashboard_redirects_with_303(): void
+    {
+        $f = $this->fixture();
+        $this->actingAs($f['manager']);
+        $this->post('/stock/create-product', $data = [
+            'name' => 'Cola', 'category_id' => $f['cat']->id, 'unit_id' => $f['packUnit']->id,
+            'cost_price' => 1, 'selling_price' => 2, 'is_bottle' => false,
+        ]);
+        $product = Product::firstOrFail();
+
+        // A 302 would make the browser repeat the PUT against /dashboard.
+        $this->put("/stock/update-product/{$product->id}", ['barcode' => '12345'] + $data, ['X-Inertia' => 'true'])
+            ->assertStatus(303);
+        $this->assertSame('12345', $product->fresh()->barcode);
+    }
 }

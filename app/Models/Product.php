@@ -22,6 +22,7 @@ class Product extends Model
         'category_id',
         'unit_id',
         'name',
+        'barcode',
         'cost_price',
         'selling_price',
         'is_perishable',

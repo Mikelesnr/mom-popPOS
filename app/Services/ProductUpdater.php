@@ -26,6 +26,8 @@ class ProductUpdater
                     'cost_price' => $data['cost_price'],
                     'selling_price' => $data['selling_price'],
                     'is_perishable' => $data['is_perishable'] ?? false,
+                    // Only when sent: stock additions update products without it.
+                    ...(array_key_exists('barcode', $data) ? ['barcode' => $data['barcode']] : []),
                 ]);
 
                 // Ensure no orphaned bottle data exists
